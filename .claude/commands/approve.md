@@ -1,0 +1,23 @@
+---
+description: Record the human's UAT approval for a slice and pass Gate 3 (commit)
+argument-hint: <slice id>
+---
+
+Slice: $ARGUMENTS
+
+This command is the human's approval. Only ever run it when the human typed it. Never run it on your own initiative.
+
+1. Check that the slice `status` is `awaiting-uat`, or `awaiting-review` for a spike. If it isn't, stop and explain.
+   For a **spike**, skip step 2 and commit only `docs/spikes/` and `spikes/`. For the **design spike**, first record the human's chosen option in CLAUDE.md (the Stack row and "Look & feel"), and have frontend-dev write `docs/design/style-guide.md`. Commit those too.
+2. Run the full test suite one last time (pytest, Vitest, Playwright). If anything fails, **don't** commit. Report it and set `status: changes-requested`.
+3. Set `status: uat-approved` and add `approved_on: <today's date>` to the frontmatter.
+4. If the folder isn't a git repo yet, ask the human whether to `git init`.
+5. Show the human `git status` and a proposed commit message:
+   ```
+   feat(slice-NNN): <title>
+
+   <2–4 bullet summary>
+   Spec: docs/slices/NNN-*.md · UAT: docs/uat/NNN-*.md
+   ```
+   **🛑 GATE 3:** ask for a final "yes" before committing. On yes: stage the slice's files explicitly (never `git add -A` without checking), commit, then set `status: committed`. Move the slice's Jira ticket (`jira:`) to Done and comment the commit hash on it. If every slice with the same `jira_epic` is now `committed`, move the Epic to Done as well.
+6. Suggest the next slice: the next `draft`/`spec-approved` one in `docs/slices/`, or a `/spec` idea that follows from this one.

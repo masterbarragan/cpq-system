@@ -1,0 +1,31 @@
+# Dependencies & builds
+node_modules/
+dist/
+build/
+.vite/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Local DB & env
+*.db
+*.sqlite
+.env
+.env.*
+
+# Test output
+playwright-report/
+test-results/
+coverage/
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
+
+# Claude Code local settings
+.claude/settings.local.json
