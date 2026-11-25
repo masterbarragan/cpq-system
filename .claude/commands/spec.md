@@ -34,5 +34,5 @@ Feature idea / slice: $ARGUMENTS
    - labels `cpq` and `slice-NNN` on every issue
    - if a file already has `jira:`, **update** that issue instead of creating a duplicate
    - create in dependency order, and add "is blocked by" links between tickets for any `depends_on`
-3. Write `jira:` and `jira_epic:` into each file's frontmatter.
+3. Write `jira:` and `jira_epic:` into each file's frontmatter, and add or update each slice's row in the **README.md "Slices ↔ Jira" table** (slice, type, title, epic, Jira key, depends on, status).
 4. Show the created issues with links (`https://masterbarragan.atlassian.net/browse/<KEY>`), and say which `/build NNN` comes first. That's the first item with no unfinished dependencies, which is often a spike.

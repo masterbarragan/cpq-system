@@ -1,5 +1,5 @@
 ---
-description: Build an approved slice end to end (backend → frontend → QA → review), start the app, and stop at Gate 2 (UAT)
+description: Build an approved slice end to end (backend → frontend → tests + UAT checklist → review), start the app, and stop at Gate 2 (UAT)
 argument-hint: <slice id, e.g. 001>
 ---
 
@@ -25,17 +25,20 @@ Delegate to **backend-dev** with the slice path. Wait for green pytest + ruff. I
 ## 2. Frontend
 If the slice has a UI section, delegate to **frontend-dev** with the slice path and the backend report. Wait for green lint, typecheck and tests.
 
-## 3. QA
-Delegate to the user's **QA subagent(s)** (see CLAUDE.md → Subagents) with the slice path. They must produce E2E tests per acceptance criterion, a full test run, and the UAT checklist `docs/uat/$ARGUMENTS-*.md`. If no QA subagent is available, stop and ask the human which one to use. If tests fail, send the exact failure output back to the responsible dev agent and repeat until green. Give up after 3 loops and report to the human.
+## 3. Tests + UAT checklist (no QA agents)
+QA is standalone and outside this project (see CLAUDE.md), so **don't run or delegate to any QA agent**. Instead:
+- Run the full suite yourself: backend `uv run pytest` and `uv run ruff check .`; frontend `npm run test`, `npm run lint` and `npm run typecheck`. If anything fails, send the exact output back to the responsible dev agent and repeat until green. Give up after 3 loops and report to the human.
+- Check that every AC is covered by at least one pytest or Vitest test, and list any AC that has only manual QA steps.
+- Write the UAT checklist `docs/uat/$ARGUMENTS-*.md` from the spec's QA steps: URLs, seed data, click-by-click steps, expected results, and a ✅/❌ column.
 
 ## 4. Review
-Delegate to **code-reviewer**. On `BLOCK`, send the blockers to the responsible dev agent, then re-run QA and review. Give up after 2 loops and report.
+Delegate to **code-reviewer**. On `BLOCK`, send the blockers to the responsible dev agent, then re-run step 3 and the review. Give up after 2 loops and report.
 
 ## 5. Bring up the app
 Run the steps from `/run-app`: migrate, seed, start the API on :8000 and the frontend on :5173. Open the UI page from the UAT checklist in the browser pane and take one screenshot to confirm it actually renders. Leave the servers running.
 
 ## 6. Hand off
-Set `status: awaiting-uat`. Comment on the slice's Jira ticket: "Ready for QA/UAT, checklist: docs/uat/…, app: http://localhost:5173/…". Also confirm that the ticket's QA test steps still match what was built, and update the ticket description if they've drifted. Present:
+Set `status: awaiting-uat`, and update the slice's Status cell in the README.md "Slices ↔ Jira" table. Comment on the slice's Jira ticket: "Ready for QA/UAT, checklist: docs/uat/…, app: http://localhost:5173/…". Also confirm that the ticket's QA test steps still match what was built, and update the ticket description if they've drifted. Present:
 - what was built (3–5 bullets)
 - test results per suite + review verdict (and any nits that weren't fixed)
 - **the UAT checklist path** and its URLs

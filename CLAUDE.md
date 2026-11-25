@@ -11,7 +11,7 @@ Configuration rules, quotes, approvals and PDF export are explicitly *out of sco
 | Backend   | Python 3.12, FastAPI, Pydantic v2, SQLAlchemy 2.0, Alembic |
 | DB        | SQLite for local dev (`backend/cpq.db`); keep SQL portable to PostgreSQL |
 | Tooling   | `uv` (Python deps), `ruff` (lint+format), `npm` (frontend) |
-| Tests     | `pytest` (backend), Vitest + Testing Library (frontend), Playwright (E2E) |
+| Tests     | `pytest` (backend), Vitest + Testing Library + `vitest-axe` (frontend). **No Playwright/E2E in this project**: E2E belongs to standalone QA (see Workflow). |
 
 ## Layout
 
@@ -30,7 +30,6 @@ frontend/
     features/catalog/
     features/pricing/
     components/        # shared UI
-  e2e/                 # Playwright specs
 docs/
   slices/              # one spec file per slice or spike: NNN-short-name.md (source of truth for workflow state)
   uat/                 # UAT checklists handed to the human / QA
@@ -53,7 +52,6 @@ npm install
 npm run dev                                          # http://localhost:5173 (proxies /api -> :8000)
 npm run test
 npm run lint ; npm run typecheck
-npx playwright test
 ```
 
 ## Domain rules (non-negotiable)
@@ -145,7 +143,10 @@ A slice should be buildable and reviewable in one sitting: ≤ ~1 entity or 1 pr
 | `frontend-dev` | React screens, API client, Vitest. |
 | `code-reviewer` | Read-only review against this file's rules; reports, doesn't fix. |
 
-**QA is not defined in this repo.** It's handled by the user's own QA subagents. In the QA step, delegate to those agents and expect the same outputs: Playwright E2E tests mapped to each acceptance criterion, a full test run, and the UAT checklist in `docs/uat/NNN-*.md` with URLs, steps and expected results.
+**QA is a standalone activity, outside this project.** Claude never runs or delegates to QA agents here, and this repo contains no Playwright/E2E tests. Standalone QA tests each slice independently from its Jira Story (the QA steps at API / SQL / UI level).
+Within this project:
+- **Dev agents** ship pytest and Vitest tests, including `vitest-axe` checks.
+- **The orchestrating session** writes the Gate 2 UAT checklist `docs/uat/NNN-*.md` from the spec's QA steps (URLs, steps, expected results) for the human.
 
 The main session orchestrates; subagents do not talk to each other. Pass each one the slice file path; the slice file is the shared contract.
 
@@ -158,11 +159,12 @@ The main session orchestrates; subagents do not talk to each other. Pass each on
   1. the user story
   2. all acceptance criteria, verbatim
   3. **QA test steps at three levels for every AC**: **API** (request, status, response), **Backend / SQL** (`SELECT` queries against `backend/cpq.db`, expected rows), and **UI** (click-by-click steps, values on screen)
-  4. Definition of Done: backend + UI + migrations + unit/API/E2E tests green, review passed, UAT approved
+  4. Definition of Done: backend + UI + migrations + pytest/Vitest tests green, review passed, UAT approved. Standalone QA runs separately.
   5. `Spec: docs/slices/NNN-*.md`
 - **Spike = the only exception** (`type: spike`). It's a timeboxed investigation that answers a question (e.g. "which PDF library", "how to model tiered pricing") and is not QA-tested. Its deliverable is a findings doc in `docs/spikes/NNN-*.md` with a recommendation. It's created with the **Spike** issue type (id `10009`) and summary `Spike: …`. Its description: the question, the timebox, and the expected output.
 - Summaries: `[CPQ-NNN] <slice title>`. Labels: `cpq`, `slice-NNN`. Every Story/Spike has the Epic as its parent.
 - **Tickets are created only after Gate 1 approval**, never for a `draft` spec. The spec file is the source of truth; Jira mirrors it.
+- **README.md "Slices ↔ Jira" table:** one row per slice (slice, type, title, epic, Jira key, depends on, status). The commands keep it in sync with the frontmatter.
 - Frontmatter keys after creation: `jira: PLAY-13` (the slice's own ticket) and `jira_epic: PLAY-12`.
 - Status sync (find transitions with `listJiraIssueTransitions`):
   - `/build` start → ticket In Progress

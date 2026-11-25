@@ -62,7 +62,7 @@ Leave this out only if the story has no screen, and say so explicitly.
 
 ## Definition of Done
 - [ ] Migration + API + UI implemented, matching the contract
-- [ ] pytest, Vitest and Playwright (one test per AC) all green
+- [ ] pytest and Vitest (incl. `vitest-axe` a11y checks) all green. There is no Playwright here; E2E is standalone QA.
 - [ ] code-reviewer: PASS
 - [ ] Human UAT approved
 
