@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:," />
+    <title>CPQ</title>
+    <script>
+      /* Resolve theme + density before first paint. Mirrors src/state/preferences.ts. */
+      (function () {
+        var d = document.documentElement;
+        var theme = null;
+        var density = null;
+        try {
+          theme = localStorage.getItem('cpq.theme');
+          density = localStorage.getItem('cpq.density');
+        } catch (e) {}
+        if (theme !== 'light' && theme !== 'dark') {
+          theme = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+        }
+        if (density !== 'comfortable' && density !== 'compact') density = 'compact';
+        d.dataset.theme = theme;
+        d.dataset.density = density;
+        d.style.colorScheme = theme;
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

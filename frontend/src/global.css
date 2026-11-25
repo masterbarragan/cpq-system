@@ -1,0 +1,3 @@
+/* Only reset-level rules. All design values come from StyleX tokens. */
+body { margin: 0; }
+*, *::before, *::after { box-sizing: border-box; }

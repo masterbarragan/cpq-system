@@ -83,7 +83,11 @@ document.documentElement.dataset.density = density;
 ```
 
 - Apply **before first paint** (inline script or in `main.tsx` before `render`) to avoid a flash.
-- Persist both choices in `localStorage`. Default: dark + compact. `prefers-color-scheme` is only a first-visit default if the human asks for it.
+- **Theme follows the OS until the user chooses** (decided in slice 002):
+  - With no `cpq.theme` in `localStorage`, use `prefers-color-scheme` and follow changes to it live.
+  - Write nothing to `localStorage` until the user presses the theme chip. From then on `cpq.theme` wins over the OS.
+- **Density is compact by default** and never follows an OS setting. The user's choice is stored as `cpq.density`.
+- An inline script in `index.html` sets `data-theme` / `data-density` before paint. StyleX theme classes have hashed names, so `main.tsx` applies them synchronously before `render`. The dark base is the token default.
 
 ## 3. Tokens
 
@@ -386,7 +390,7 @@ Run for every new screen, in both themes and both densities; record results in t
 | 1 | Every control is reachable and operable with the keyboard only; logical Tab order; no keyboard trap | Tab / Shift+Tab / arrows / Enter / Space / Esc |
 | 2 | Focus indicator is visible on every tab stop (ring or inset outline), also in forced-colors | visual + script over all tab stops |
 | 3 | Text contrast 4.5:1 (3:1 for 19 px+ bold or large), non-text 3:1 (borders of inputs = `borderControl`, focus ring, accent fills) | use only the pairs in 3.1; add new pairs with ratios |
-| 4 | axe-core (`@axe-core/playwright`, tags wcag2a, wcag2aa, wcag21a/aa, wcag22aa, best-practice): **0 violations** in dark/compact, dark/comfortable, light/compact, light/comfortable, plus error and empty states | `npx playwright test` a11y spec |
+| 4 | axe-core (tags wcag2a, wcag2aa, wcag21a/aa, wcag22aa, best-practice): **0 violations** in dark/compact, dark/comfortable, light/compact, light/comfortable, plus error and empty states | `vitest-axe` in `npm run test`, plus a manual axe DevTools browser check (Playwright E2E is standalone QA) |
 | 5 | Targets at least 24x24 px (precision triggers, tile values, switch) | axe `target-size` |
 | 6 | One `h1` per page, headings in order; sections labelled (`aria-labelledby`) | DOM read |
 | 7 | Tables: `aria-label`, sortable headers with `aria-sort`, row header column set (`isRowHeader`) | DOM read |

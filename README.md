@@ -13,7 +13,7 @@ Each slice spec in [`docs/slices/`](docs/slices/) is the source of truth, and it
 | Slice | Type | Title | Epic | Jira | Depends on | Status |
 |---|---|---|---|---|---|---|
 | [001](docs/slices/001-spike-design-system.md) | Spike | Implement the chosen D2 Graphite Blue look in StyleX + React Aria and lock the design tokens | Design system ([PLAY-48](https://masterbarragan.atlassian.net/browse/PLAY-48)) | [PLAY-49](https://masterbarragan.atlassian.net/browse/PLAY-49) | – | committed |
-| [002](docs/slices/002-view-product-list.md) | Story | View the product list (app skeleton + catalog table from the DB) | Product catalog ([PLAY-51](https://masterbarragan.atlassian.net/browse/PLAY-51)) | [PLAY-52](https://masterbarragan.atlassian.net/browse/PLAY-52) | 001 | awaiting-uat |
+| [002](docs/slices/002-view-product-list.md) | Story | View the product list (app skeleton + catalog table from the DB) | Product catalog ([PLAY-51](https://masterbarragan.atlassian.net/browse/PLAY-51)) | [PLAY-52](https://masterbarragan.atlassian.net/browse/PLAY-52) | 001 | committed |
 | [003](docs/slices/003-search-sort-filter-products.md) | Story | Search, sort and filter the product list | Product catalog ([PLAY-51](https://masterbarragan.atlassian.net/browse/PLAY-51)) | [PLAY-53](https://masterbarragan.atlassian.net/browse/PLAY-53) | 001, 002 | spec-approved |
 | [004](docs/slices/004-create-product.md) | Story | Create a product | Product catalog ([PLAY-51](https://masterbarragan.atlassian.net/browse/PLAY-51)) | [PLAY-54](https://masterbarragan.atlassian.net/browse/PLAY-54) | 001, 002 | spec-approved |
 | [005](docs/slices/005-edit-product.md) | Story | Edit a product's SKU, name and category | Product catalog ([PLAY-51](https://masterbarragan.atlassian.net/browse/PLAY-51)) | [PLAY-56](https://masterbarragan.atlassian.net/browse/PLAY-56) | 001, 002, 004, 007 | spec-approved |
@@ -21,10 +21,12 @@ Each slice spec in [`docs/slices/`](docs/slices/) is the source of truth, and it
 | [007](docs/slices/007-manage-categories.md) | Story | Manage product categories (list, create, rename, deactivate/reactivate) | Product catalog ([PLAY-51](https://masterbarragan.atlassian.net/browse/PLAY-51)) | [PLAY-55](https://masterbarragan.atlassian.net/browse/PLAY-55) | 001, 002, 004 | spec-approved |
 | [008](docs/slices/008-product-change-log.md) | Story | Product change log (History in the edit panel) | Product catalog ([PLAY-51](https://masterbarragan.atlassian.net/browse/PLAY-51)) | [PLAY-58](https://masterbarragan.atlassian.net/browse/PLAY-58) | 001, 002, 005, 006, 007 | spec-approved |
 | [009](docs/slices/009-spike-cloud-run-supabase.md) | Spike | Can Cloud Run reach Supabase Postgres through both poolers, with the Data API closed to anonymous access? | Online deployment ([PLAY-60](https://masterbarragan.atlassian.net/browse/PLAY-60)) | [PLAY-61](https://masterbarragan.atlassian.net/browse/PLAY-61) | – | committed |
+| [010](docs/slices/010-single-container-and-postgres.md) | Story | Run the whole app from one container, on SQLite or Postgres | Online deployment ([PLAY-60](https://masterbarragan.atlassian.net/browse/PLAY-60)) | [PLAY-63](https://masterbarragan.atlassian.net/browse/PLAY-63) | 001, 002, 009 | spec-approved |
+| [011](docs/slices/011-deploy-catalog-to-staging.md) | Story | Deploy the catalog to staging via GitLab CI | Online deployment ([PLAY-60](https://masterbarragan.atlassian.net/browse/PLAY-60)) | [PLAY-64](https://masterbarragan.atlassian.net/browse/PLAY-64) | 009, 010 | spec-approved |
 
 **Build order for the catalog:** 002 → 003 → 004 → 007 → 005 → 006 → 008. Categories (007) come before editing (005), so the edit form can hide inactive categories.
 
-**Online deployment:** spike 009 comes first. Story 010, "Deploy the catalog to staging" ([draft](docs/slices/010-deploy-catalog-to-staging.md)), gets its Jira ticket once it's approved after the spike.
+**Build order for online deployment:** 009 (done) → 010 → 011. 011 needs this repo pushed to https://gitlab.com/masterbarragan/cpq-system and the one-time GCP setup first.
 
 **Not yet specced:** the Price books and Pricing epics. Prices live only in price books; the notes are in [docs/backlog/price-books-notes.md](docs/backlog/price-books-notes.md).
 
