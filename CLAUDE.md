@@ -170,8 +170,10 @@ The main session orchestrates; subagents do not talk to each other. Pass each on
   - `/build` start → ticket In Progress
   - Gate 2 → comment the QA/UAT checklist path on the ticket
   - `/revise` → feedback as a comment, ticket back to In Progress
-  - `/approve` → ticket Done, with the commit hash as a comment
-  - Epic → Done once all its tickets are Done
+  - `/approve` → the commit hash as a comment
+    - **Story:** stays open (not Done) until standalone QA passes on the deployed staging app. The human moves it to Done after QA.
+    - **Spike:** Done.
+  - Epic → Done once all its tickets are Done (after QA), never just because its slices are committed
   - If Jira is unreachable, carry on and tell the human what didn't sync.
 
 ### Commands (`.claude/commands/`)

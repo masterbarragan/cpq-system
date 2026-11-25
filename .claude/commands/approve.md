@@ -19,5 +19,8 @@ This command is the human's approval. Only ever run it when the human typed it. 
    <2–4 bullet summary>
    Spec: docs/slices/NNN-*.md · UAT: docs/uat/NNN-*.md
    ```
-   **🛑 GATE 3:** ask for a final "yes" before committing. On yes: stage the slice's files explicitly (never `git add -A` without checking), commit, then set `status: committed` and update the slice's Status cell in the README.md "Slices ↔ Jira" table. Include README.md in the commit. Move the slice's Jira ticket (`jira:`) to Done and comment the commit hash on it. If every slice with the same `jira_epic` is now `committed`, move the Epic to Done as well.
+   **🛑 GATE 3:** ask for a final "yes" before committing. On yes: stage the slice's files explicitly (never `git add -A` without checking), commit, then set `status: committed` and update the slice's Status cell in the README.md "Slices ↔ Jira" table. Include README.md in the commit. Comment the commit hash on the slice's Jira ticket (`jira:`).
+   - **Story:** **don't** move it to Done. It stays in its current status, because standalone QA still has to test it on the deployed staging app. The comment says "Committed in `<hash>`; stays open until standalone QA passes on staging." Only the human moves a story to Done, after QA passes.
+   - **Spike:** move it to Done. Spikes aren't QA-tested.
+   - **Epic:** never moved to Done by this command. It closes once all its tickets are Done.
 6. Suggest the next slice: the next `draft`/`spec-approved` one in `docs/slices/`, or a `/spec` idea that follows from this one.
