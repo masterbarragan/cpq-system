@@ -7,7 +7,7 @@ Without --reset only missing rows are inserted (idempotent).
 
 import argparse
 
-from sqlalchemy import delete
+from sqlalchemy import delete, text
 from sqlalchemy.orm import Session
 
 from app.catalog.models import Category, Product, utcnow
@@ -65,7 +65,22 @@ def seed(session: Session, *, reset: bool = False, empty: bool = False) -> None:
                         deactivated_at=None if active else now,
                     )
                 )
+    if session.get_bind().dialect.name == "postgresql":
+        _fix_sequences(session)
     session.commit()
+
+
+def _fix_sequences(session: Session) -> None:
+    """Rows are inserted with fixed ids, so move each id sequence past MAX(id) (Postgres only)."""
+    for table in ("categories", "products"):
+        seq = f"pg_get_serial_sequence('{table}', 'id')"
+        session.execute(
+            text(
+                f"SELECT CASE WHEN (SELECT MAX(id) FROM {table}) IS NULL "
+                f"THEN setval({seq}, 1, false) "
+                f"ELSE setval({seq}, (SELECT MAX(id) FROM {table})) END"
+            )
+        )
 
 
 def main() -> None:

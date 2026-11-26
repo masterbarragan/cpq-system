@@ -28,7 +28,7 @@ def _is_ignored(diff: object) -> bool:
 
 def test_models_match_migrations(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     url = f"sqlite:///{(tmp_path / 'drift.db').as_posix()}"
-    monkeypatch.setenv("CPQ_DATABASE_URL", url)
+    monkeypatch.setenv("DATABASE_URL", url)
     cfg = Config(str(BACKEND_DIR / "alembic.ini"))
     cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
     cfg.set_main_option("sqlalchemy.url", url)

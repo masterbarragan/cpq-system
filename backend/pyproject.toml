@@ -5,6 +5,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "alembic>=1.20.1",
     "fastapi>=0.165.0",
+    "psycopg[binary]>=3.2",
     "sqlalchemy>=2",
     "uvicorn[standard]>=0.54.0",
 ]
@@ -26,3 +27,4 @@ select = ["E", "F", "I", "UP", "B"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["postgres: needs a real Postgres; set CPQ_TEST_POSTGRES_URL to run"]

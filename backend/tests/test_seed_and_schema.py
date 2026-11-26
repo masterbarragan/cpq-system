@@ -97,3 +97,10 @@ def test_sku_unique_and_fk_enforced(session: Session) -> None:
     with pytest.raises(IntegrityError):
         session.flush()
     session.rollback()
+
+
+def test_migrations_reach_head_0002_on_sqlite(session: Session) -> None:
+    """The RLS revision is a no-op on SQLite: same head, same three tables."""
+    assert session.scalar(text("SELECT version_num FROM alembic_version")) == "0002"
+    tables = session.scalars(text("SELECT name FROM sqlite_master WHERE type='table'")).all()
+    assert sorted(tables) == ["alembic_version", "categories", "products"]

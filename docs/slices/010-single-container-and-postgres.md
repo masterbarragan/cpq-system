@@ -3,7 +3,8 @@ id: 010
 type: story
 epic: Online deployment
 title: Run the whole app from one container, on SQLite or Postgres
-status: spec-approved
+status: committed
+approved_on: 2026-11-26
 jira: PLAY-63
 jira_epic: PLAY-60
 depends_on: [001, 002, 009]

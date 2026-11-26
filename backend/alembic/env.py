@@ -24,7 +24,7 @@ target_metadata = app_db.Base.metadata
 if not config.get_main_option("sqlalchemy.url") or "driver://" in config.get_main_option(
     "sqlalchemy.url"
 ):
-    config.set_main_option("sqlalchemy.url", app_db.database_url().replace("%", "%%"))
+    config.set_main_option("sqlalchemy.url", app_db.migration_database_url().replace("%", "%%"))
 
 # other values from the config, defined by the needs of env.py,
 # can be acquired:

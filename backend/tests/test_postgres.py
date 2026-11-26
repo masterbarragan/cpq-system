@@ -1,0 +1,163 @@
+"""Postgres variants. Run only when CPQ_TEST_POSTGRES_URL is set (see conftest)."""
+
+from typing import Any
+
+import pytest
+from alembic.autogenerate import compare_metadata
+from alembic.migration import MigrationContext
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, func, select, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from alembic import command
+from app.catalog import models  # noqa: F401
+from app.catalog.models import Category, Product, utcnow
+from app.db import Base, make_engine, normalise_url
+from app.main import create_app
+from app.seed import seed
+from tests.conftest import alembic_config
+
+pytestmark = pytest.mark.postgres
+
+
+@pytest.fixture
+def migrated(pg_url: str, monkeypatch: pytest.MonkeyPatch) -> str:
+    monkeypatch.setenv("DATABASE_URL", pg_url)
+    command.upgrade(alembic_config(), "head")
+    return pg_url
+
+
+def _scalar(url: str, sql: str) -> Any:
+    engine = create_engine(normalise_url(url))
+    try:
+        with engine.connect() as conn:
+            return conn.execute(text(sql)).scalar_one()
+    finally:
+        engine.dispose()
+
+
+def test_drift_without_ignore_list(migrated: str) -> None:
+    engine = create_engine(normalise_url(migrated))
+    try:
+        with engine.connect() as conn:
+            ctx = MigrationContext.configure(conn, opts={"compare_type": True})
+            assert compare_metadata(ctx, Base.metadata) == []
+    finally:
+        engine.dispose()
+
+
+def test_head_and_functional_index(migrated: str) -> None:
+    assert _scalar(migrated, "SELECT version_num FROM alembic_version") == "0002"
+    assert _scalar(
+        migrated,
+        "SELECT indexdef FROM pg_indexes WHERE schemaname='public' "
+        "AND indexname='ux_categories_name_ci'",
+    ) == (
+        "CREATE UNIQUE INDEX ux_categories_name_ci ON public.categories "
+        "USING btree (lower((name)::text))"
+    )
+    n_money = _scalar(
+        migrated,
+        "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='public' "
+        "AND data_type IN ('numeric','real','double precision')",
+    )
+    assert n_money == 0
+
+
+def test_case_insensitive_category_rejected(migrated: str) -> None:
+    engine = make_engine(migrated)
+    try:
+        with Session(engine) as s:
+            s.add(Category(name="Hardware", created_at=utcnow()))
+            s.commit()
+            s.add(Category(name="hardware", created_at=utcnow()))
+            with pytest.raises(IntegrityError, match="ux_categories_name_ci"):
+                s.commit()
+    finally:
+        engine.dispose()
+
+
+def test_upgrade_downgrade_upgrade(pg_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MIGRATION_DATABASE_URL", pg_url)
+    cfg = alembic_config()
+    command.upgrade(cfg, "head")
+    command.downgrade(cfg, "base")
+    tables = _scalar(
+        pg_url, "SELECT string_agg(tablename, ',') FROM pg_tables WHERE schemaname='public'"
+    )
+    assert tables == "alembic_version"
+    command.upgrade(cfg, "head")
+    assert _scalar(pg_url, "SELECT COUNT(*) FROM pg_tables WHERE schemaname='public'") == 3
+
+
+def test_every_public_table_has_rls(migrated: str) -> None:
+    engine = create_engine(normalise_url(migrated))
+    try:
+        with engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT c.relname, c.relrowsecurity FROM pg_class c "
+                    "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                    "WHERE n.nspname='public' AND c.relkind='r' ORDER BY c.relname"
+                )
+            ).all()
+    finally:
+        engine.dispose()
+    assert [r[0] for r in rows] == ["alembic_version", "categories", "products"]
+    assert [r[0] for r in rows if not r[1]] == [], "tables without row level security"
+
+
+def test_seed_twice_sequences_and_next_ids(migrated: str) -> None:
+    engine = make_engine(migrated)
+    try:
+        with Session(engine) as s:
+            seed(s, reset=True)
+            seed(s, reset=True)
+            assert s.scalar(select(func.count()).select_from(Category)) == 7
+            assert s.scalar(select(func.count()).select_from(Product)) == 10
+            prod_seq = s.execute(text("SELECT last_value, is_called FROM products_id_seq")).one()
+            cat_seq = s.execute(text("SELECT last_value, is_called FROM categories_id_seq")).one()
+            assert tuple(prod_seq) == (10, True)
+            assert tuple(cat_seq) == (7, True)
+            cat = Category(name="QA Temp", created_at=utcnow())
+            s.add(cat)
+            s.flush()
+            assert cat.id == 8
+            now = utcnow()
+            prod = Product(sku="QA-TMP-1", name="t", category_id=1, created_at=now, updated_at=now)
+            s.add(prod)
+            s.flush()
+            assert prod.id == 11
+            s.rollback()
+    finally:
+        engine.dispose()
+
+
+def test_seed_reset_empty_sets_product_sequence_to_one(migrated: str) -> None:
+    engine = make_engine(migrated)
+    try:
+        with Session(engine) as s:
+            seed(s, reset=True)
+            seed(s, reset=True, empty=True)
+            assert s.scalar(select(func.count()).select_from(Product)) == 0
+            seq = s.execute(text("SELECT last_value, is_called FROM products_id_seq")).one()
+            assert tuple(seq) == (1, False)
+            now = utcnow()
+            prod = Product(sku="FIRST-1", name="t", category_id=1, created_at=now, updated_at=now)
+            s.add(prod)
+            s.flush()
+            assert prod.id == 1
+            s.rollback()
+    finally:
+        engine.dispose()
+
+
+def test_app_reads_with_rls_on(migrated: str) -> None:
+    engine = make_engine(migrated)
+    with Session(engine) as s:
+        seed(s, reset=True)
+    engine.dispose()
+    c = TestClient(create_app())
+    assert c.get("/api/health").json()["db"] == "postgresql"
+    assert c.get("/api/products").json()["total"] == 10
