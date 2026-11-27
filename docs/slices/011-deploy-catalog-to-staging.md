@@ -3,7 +3,8 @@ id: 011
 type: story
 epic: Online deployment
 title: Deploy the catalog to staging via GitLab CI
-status: spec-approved
+status: committed
+approved_on: 2026-11-27
 jira: PLAY-64
 jira_epic: PLAY-60
 depends_on: [009, 010]
@@ -115,7 +116,7 @@ Values come from spike 009 (`docs/spikes/009-cloud-run-supabase.md`, measured 20
   - The app is unaffected (it uses the pooler, not the Data API): `/api/health` → 200 and `/api/products` → `total: 10` after the Data API is off. The app role `postgres.<project-ref>` owns the tables and has `rolbypassrls = true` (verified in 009).
   - _Coverage: API A10, A11, A12 · SQL S7, S8 · UI U1 (app still works after the switch) · Pipeline P14 (dashboard toggle)_
 - **AC10 (manual reseed, the recovery path):**
-  - A GitLab job `staging:reseed`, `main` only, `when: manual`, `resource_group: staging`, deploys Cloud Run job `cpq-seed-staging` (runs as `cpq-migrator`, `DATABASE_URL` secret, `CPQ_REQUIRE_DATABASE_URL=1`) on the image of that pipeline with command `python -m app.seed --reset`, then runs `gcloud run jobs execute cpq-seed-staging --region us-east4 --wait`.
+  - A GitLab job `staging:reseed`, `main` only, `when: manual`, `resource_group: staging`, deploys Cloud Run job `cpq-seed-staging` (runs as `cpq-migrator`, `DATABASE_URL` secret, `CPQ_REQUIRE_DATABASE_URL=1`) on the image of that pipeline (`needs: [migrate:staging]`; run it from the **latest** `main` pipeline only) with command `python -m app.seed --reset`, then runs `gcloud run jobs execute cpq-seed-staging --region us-east4 --wait`.
   - Afterwards: 7 categories, 10 products with 002's ids, SKUs and flags; `categories_id_seq` = `7|t`, `products_id_seq` = `10|t` (010 AC6); no orphans, no duplicates; running it twice gives the same state.
   - It is the **only** way staging data is seeded, besides the one **documented first-time run** (`docs/deploy/staging.md`: run `staging:reseed` once after the first green deploy).
   - _Coverage: API A6, A13 · SQL S6, S9, S10 · UI U6 · Pipeline P15_
@@ -134,6 +135,20 @@ Values come from spike 009 (`docs/spikes/009-cloud-run-supabase.md`, measured 20
     - the warning that the staging URL is **team-only** (no auth, writable by anyone with the URL), and that `staging:reseed` is the recovery path
   - `README.md` has a "Staging" section with the staging URL and the same team-only note.
   - _Coverage: API: n/a · SQL: n/a · UI: n/a · Pipeline P18_
+
+## Build notes: "verify during build" results (2026-11-27)
+Verified on the real GCP project and Supabase (first deploy run from the owner's machine; see `docs/deploy/staging.md`):
+- `sts` and `cloudresourcemanager` APIs were missing and are now enabled; they are needed.
+- WIF commands, attribute names and the attribute condition all work as written; provider is `ACTIVE`, resource name `projects/160000359021/locations/global/workloadIdentityPools/cpq-gitlab/providers/gitlab`; default allowed audience is `https://iam.googleapis.com/<provider>`, which is what `id_tokens` `aud` uses. `create-cred-config` runs against it. A real token exchange still needs the first `main` pipeline.
+- Deployer roles were granted exactly as AC3; exercising them needs the first pipeline.
+- Migrate job ran `0001 -> 0002`; seed job ran `Seeded (reset=True, empty=False).`; service reachable; `/api/health` version, `total` 10, JSON 404, `no-cache`, `307` with `https://` Location all as specified.
+- Anon `curl` (Data API on): 401 `42501` for GET on `products`, `categories`, `alembic_version`; 401 for POST on `products` and `categories`; no HACK rows.
+- Correction: the spike's POST body for `categories` must not include `updated_at` (the column does not exist; PostgREST answers 400 `PGRST204` before the permission check). Use `{"name":"HACK-ANON","created_at":"2026-01-01T00:00:00"}`.
+- Cloud Build fallback was used for the first image (Docker not running locally); the extra grants are listed in `docs/deploy/staging.md` 1.7.
+- Design choice: `push:image` copies the `docker save` artifact to Artifact Registry with `skopeo` (login via stdin; no second Docker daemon, no rebuild); `deploy:staging` ends with a health smoke check on the commit SHA. Unverified until the first pipeline.
+- The `CPQ_REQUIRE_PG_TESTS` switch fails postgres-marked tests in the setup phase (pytest reports them as errors, exit code non-zero, with the exact message), and is covered by `backend/tests/test_require_pg_switch.py`.
+
+Still open: DinD on shared runners, WIF token exchange and deployer roles from a real pipeline, `skopeo` push, Data API off response (A11), pause rules, `pg_dump`/`pg_restore`, special-character password.
 
 ## Pricing examples
 Not applicable: no pricing behaviour.
@@ -171,7 +186,7 @@ Service flags: `--allow-unauthenticated --max-instances 2 --service-account cpq-
 | `push:image` | push | `main` | `build:image` | WIF auth |
 | `migrate:staging` | migrate | `main` | `push:image` | `resource_group: staging` |
 | `deploy:staging` | deploy | `main` | `migrate:staging` | `resource_group: staging` |
-| `staging:reseed` | deploy | `main`, `when: manual` | `push:image` | `resource_group: staging` |
+| `staging:reseed` | deploy | `main`, `when: manual` | `migrate:staging` | `resource_group: staging` |
 | `keepalive` | (any) | schedules only | | all other jobs `never` on schedules |
 
 ## UI
@@ -242,7 +257,7 @@ For the CI and infrastructure ACs, which have no app screen.
 | P6 | AC2 | Open `.gitlab-ci.yml` and the P1 pipeline graph (Needs view) | `deploy:staging` needs `migrate:staging`, `migrate:staging` needs `push:image`, `push:image` needs `build:image`, `build:image` needs both test jobs; `migrate:staging`, `deploy:staging`, `staging:reseed` have `resource_group: staging`; migrate job has `--max-retries 0`; every job except `keepalive` is `never` on `schedule` |
 | P7 | AC3 | `push:image` log | auth via `gcloud auth login --cred-file` from the GitLab ID token; no `GOOGLE_APPLICATION_CREDENTIALS` JSON key; push to `us-east4-docker.pkg.dev/<project-id>/cpq/cpq:<sha>` succeeded |
 | P8 | AC3 | GCP › IAM › Workload Identity Federation › `cpq-gitlab` › provider `gitlab` | issuer `https://gitlab.com`; condition `assertion.project_path == "masterbarragan/cpq-system" && assertion.ref == "main" && assertion.ref_type == "branch"`; `cpq-ci-deployer` has `Workload Identity User` for `…/attribute.project_path/masterbarragan/cpq-system` |
-| P9 | AC3, AC4 | GCP › IAM: project policy; Service accounts › `cpq-runtime` and `cpq-migrator` › Permissions; Secret Manager › each secret › Permissions; Artifact Registry › `cpq` › Permissions | `cpq-ci-deployer`: `Service Account User` on both `cpq-runtime` and `cpq-migrator`, `Artifact Registry Writer` on `cpq`, project `Cloud Run Admin`. `cpq-runtime`: `Secret Manager Secret Accessor` on `cpq-staging-database-url` only, no project role. `cpq-migrator`: accessor on both secrets, no project role. No SA has a user-managed key |
+| P9 | AC3, AC4 | GCP › IAM: project policy; Service accounts › `cpq-runtime` and `cpq-migrator` › Permissions; Secret Manager › each secret › Permissions; Artifact Registry › `cpq` › Permissions | `cpq-ci-deployer`: `Service Account User` on both `cpq-runtime` and `cpq-migrator`, `Artifact Registry Writer` on `cpq`, project `Cloud Run Admin`. `cpq-runtime`: `Secret Manager Secret Accessor` on `cpq-staging-database-url` only, no project role. `cpq-migrator`: accessor on both secrets, no project role. No SA has a user-managed key. Until the first pipeline proves DinD, expect extra members from the Cloud Build fallback (default compute SA: `artifactregistry.writer` on `cpq`, `logging.logWriter`, bucket `objectViewer`; see staging.md 1.7) |
 | P10 | AC4 | GitLab › Settings › CI/CD › Variables; search the repo for `private_key`, `pooler.supabase.com`, `postgresql://postgres.` | only the 6 AC1 variables, none with a DB URL or key; no hits in the repo except placeholders in docs |
 | P11 | AC4 | Cloud Run › `cpq-staging` › latest revision › Variables & Secrets; same for jobs `cpq-migrate-staging`, `cpq-seed-staging`; `docker pull` the deployed image and `docker image inspect` + `docker history --no-trunc` | service: `DATABASE_URL` as a Secret Manager reference, `CPQ_REQUIRE_DATABASE_URL=1`, no `MIGRATION_DATABASE_URL`. Migrate job: only `MIGRATION_DATABASE_URL` (secret ref). Seed job: only `DATABASE_URL` (secret ref). Image env/history: no DB URL. Pipeline logs (P1 jobs): no DB URL or password |
 | P12 | AC5 | Cloud Run › `cpq-staging` › Security; Revisions › Container / Autoscaling | region `us-east4`; `allUsers` has `Cloud Run Invoker`; max instances `2`; service account `cpq-runtime@…`; jobs and AR repo also in `us-east4` |

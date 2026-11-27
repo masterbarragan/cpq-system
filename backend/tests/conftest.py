@@ -15,6 +15,7 @@ from app.main import app
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 PG_SKIP_REASON = "CPQ_TEST_POSTGRES_URL not set"
+PG_REQUIRED_MESSAGE = "CPQ_REQUIRE_PG_TESTS=1 but CPQ_TEST_POSTGRES_URL is not set"
 
 ENV_VARS = (
     "DATABASE_URL",
@@ -26,8 +27,18 @@ ENV_VARS = (
 )
 
 
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    """CI sets CPQ_REQUIRE_PG_TESTS=1 so a missing Postgres can never pass as "skipped"."""
+    if (
+        os.environ.get("CPQ_REQUIRE_PG_TESTS") == "1"
+        and not os.environ.get("CPQ_TEST_POSTGRES_URL")
+        and item.get_closest_marker("postgres")
+    ):
+        pytest.fail(PG_REQUIRED_MESSAGE, pytrace=False)
+
+
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    if os.environ.get("CPQ_TEST_POSTGRES_URL"):
+    if os.environ.get("CPQ_TEST_POSTGRES_URL") or os.environ.get("CPQ_REQUIRE_PG_TESTS") == "1":
         return
     skip = pytest.mark.skip(reason=PG_SKIP_REASON)
     for item in items:

@@ -6,6 +6,12 @@ A standalone Configure, Price, Quote web app. The MVP covers the **product catal
 - **Rules and workflow:** see [CLAUDE.md](CLAUDE.md).
 - **Look and components:** see [docs/design/style-guide.md](docs/design/style-guide.md).
 
+## Staging
+
+- **URL:** https://cpq-staging-160000359021.us-east4.run.app (Swagger UI at `/docs`). Deployed from `main` by GitLab CI (`.gitlab-ci.yml`) to Cloud Run, with Supabase Postgres.
+- **Team-only:** there is no login and anyone with the URL can change the data. Do not share it outside the team. `staging:reseed` (manual GitLab job) restores the sample data.
+- Setup, reseed, Data API step, backup and pause handling: [docs/deploy/staging.md](docs/deploy/staging.md).
+
 ## Slices ↔ Jira
 
 Each slice spec in [`docs/slices/`](docs/slices/) is the source of truth, and its Jira ticket mirrors it. Jira project: [PLAY](https://masterbarragan.atlassian.net/jira/software/projects/PLAY).
@@ -22,7 +28,7 @@ Each slice spec in [`docs/slices/`](docs/slices/) is the source of truth, and it
 | [008](docs/slices/008-product-change-log.md) | Story | Product change log (History in the edit panel) | Product catalog ([PLAY-51](https://masterbarragan.atlassian.net/browse/PLAY-51)) | [PLAY-58](https://masterbarragan.atlassian.net/browse/PLAY-58) | 001, 002, 005, 006, 007 | spec-approved |
 | [009](docs/slices/009-spike-cloud-run-supabase.md) | Spike | Can Cloud Run reach Supabase Postgres through both poolers, with the Data API closed to anonymous access? | Online deployment ([PLAY-60](https://masterbarragan.atlassian.net/browse/PLAY-60)) | [PLAY-61](https://masterbarragan.atlassian.net/browse/PLAY-61) | – | committed |
 | [010](docs/slices/010-single-container-and-postgres.md) | Story | Run the whole app from one container, on SQLite or Postgres | Online deployment ([PLAY-60](https://masterbarragan.atlassian.net/browse/PLAY-60)) | [PLAY-63](https://masterbarragan.atlassian.net/browse/PLAY-63) | 001, 002, 009 | committed |
-| [011](docs/slices/011-deploy-catalog-to-staging.md) | Story | Deploy the catalog to staging via GitLab CI | Online deployment ([PLAY-60](https://masterbarragan.atlassian.net/browse/PLAY-60)) | [PLAY-64](https://masterbarragan.atlassian.net/browse/PLAY-64) | 009, 010 | spec-approved |
+| [011](docs/slices/011-deploy-catalog-to-staging.md) | Story | Deploy the catalog to staging via GitLab CI | Online deployment ([PLAY-60](https://masterbarragan.atlassian.net/browse/PLAY-60)) | [PLAY-64](https://masterbarragan.atlassian.net/browse/PLAY-64) | 009, 010 | committed |
 
 **Build order for the catalog:** 002 → 003 → 004 → 007 → 005 → 006 → 008. Categories (007) come before editing (005), so the edit form can hide inactive categories.
 

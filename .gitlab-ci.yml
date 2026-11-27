@@ -1,0 +1,218 @@
+# CPQ pipeline (slice 011). See docs/deploy/staging.md.
+#
+# Branches / MRs : test + build:image
+# main           : test -> build -> push -> migrate -> deploy (staging), staging:reseed is manual
+# schedule       : keepalive only
+#
+# CI/CD variables (Settings > CI/CD > Variables, Protected, none secret):
+#   GCP_PROJECT_ID, GCP_REGION, GCP_WIF_PROVIDER, GCP_CI_SA, AR_REPO, STAGING_URL
+# No service-account key exists anywhere: GCP access is Workload Identity Federation (id_tokens).
+
+stages: [test, build, push, migrate, deploy]
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never # the merge request pipeline already covers this branch
+    - if: $CI_COMMIT_BRANCH
+
+variables:
+  UV_VERSION: "0.13.9"
+  CLOUD_SDK_IMAGE: "google/cloud-sdk:594.0.0-slim"
+  IMAGE_REPO: "$GCP_REGION-docker.pkg.dev/$GCP_PROJECT_ID/$AR_REPO/cpq"
+  IMAGE_TAG: "$CI_COMMIT_SHORT_SHA"
+
+# ---------- rule templates ----------
+.rules_everywhere:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - when: on_success
+
+.rules_main_only:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "merge_request_event"
+      when: on_success
+
+# ---------- GCP keyless auth (WIF) ----------
+.gcp_auth:
+  image: $CLOUD_SDK_IMAGE
+  id_tokens:
+    GCP_ID_TOKEN:
+      aud: https://iam.googleapis.com/$GCP_WIF_PROVIDER
+  variables:
+    CLOUDSDK_CORE_PROJECT: $GCP_PROJECT_ID
+    CLOUDSDK_CORE_DISABLE_PROMPTS: "1"
+  before_script:
+    - printf '%s' "$GCP_ID_TOKEN" > "${TMPDIR:-/tmp}/gcp_token"
+    - >
+      gcloud iam workload-identity-pools create-cred-config "$GCP_WIF_PROVIDER"
+      --service-account="$GCP_CI_SA"
+      --credential-source-file="${TMPDIR:-/tmp}/gcp_token"
+      --output-file="${TMPDIR:-/tmp}/gcp_cred.json"
+    - gcloud auth login --cred-file="${TMPDIR:-/tmp}/gcp_cred.json"
+    - gcloud auth list
+  after_script:
+    - rm -f "${TMPDIR:-/tmp}/gcp_token" "${TMPDIR:-/tmp}/gcp_cred.json"
+
+# ---------- test ----------
+test:backend:
+  extends: .rules_everywhere
+  stage: test
+  image: python:3.12-slim
+  services:
+    - name: postgres:17
+      alias: postgres
+  variables:
+    POSTGRES_DB: cpq_test # the conftest guard requires "test" in the database name
+    POSTGRES_USER: postgres
+    POSTGRES_PASSWORD: ci-only-throwaway # ephemeral service container, not a real secret
+    CPQ_TEST_POSTGRES_URL: postgresql://postgres:ci-only-throwaway@postgres:5432/cpq_test
+    CPQ_REQUIRE_PG_TESTS: "1"
+    UV_PYTHON_DOWNLOADS: never
+    UV_LINK_MODE: copy
+    UV_CACHE_DIR: "$CI_PROJECT_DIR/.uv-cache"
+  cache:
+    key:
+      files: [backend/uv.lock]
+    paths: [.uv-cache/]
+  script:
+    - pip install --no-cache-dir "uv==$UV_VERSION"
+    - cd backend
+    - uv sync --frozen
+    - uv run ruff check .
+    - uv run ruff format --check .
+    - uv run pytest -rs -v
+
+test:frontend:
+  extends: .rules_everywhere
+  stage: test
+  image: node:22
+  cache:
+    key:
+      files: [frontend/package-lock.json]
+    paths: [frontend/.npm/]
+  script:
+    - cd frontend
+    - npm ci --cache .npm --prefer-offline
+    - npm run test
+    - npm run lint
+    - npm run typecheck
+
+# ---------- build (once; push re-uses the artifact) ----------
+build:image:
+  extends: .rules_everywhere
+  stage: build
+  image: docker:27.5.1
+  services:
+    - docker:27.5.1-dind
+  needs: ["test:backend", "test:frontend"]
+  variables:
+    DOCKER_HOST: tcp://docker:2376
+    DOCKER_TLS_CERTDIR: "/certs"
+    DOCKER_TLS_VERIFY: "1"
+    DOCKER_CERT_PATH: "/certs/client"
+  before_script:
+    - |
+      for i in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
+      docker info >/dev/null
+  script:
+    - docker build --build-arg CPQ_VERSION="$CI_COMMIT_SHORT_SHA" -t "cpq:$CI_COMMIT_SHORT_SHA" .
+    # Only the default branch needs the image afterwards (push:image); other refs just prove it builds.
+    - |
+      if [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ] && [ "$CI_PIPELINE_SOURCE" != "merge_request_event" ]; then
+        docker save -o cpq-image.tar "cpq:$CI_COMMIT_SHORT_SHA"
+      fi
+  artifacts:
+    paths: [cpq-image.tar]
+    expire_in: 1 day
+    when: on_success
+
+# ---------- push (main only) ----------
+push:image:
+  extends: [.rules_main_only, .gcp_auth]
+  stage: push
+  needs: ["build:image"]
+  script:
+    # Copies the exact image built in build:image to Artifact Registry. No rebuild, no Docker daemon.
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends skopeo
+    - skopeo --version
+    # The token goes through stdin, never on a command line.
+    - gcloud auth print-access-token | skopeo login -u oauth2accesstoken --password-stdin "$GCP_REGION-docker.pkg.dev"
+    - skopeo copy "docker-archive:cpq-image.tar" "docker://$IMAGE_REPO:$IMAGE_TAG"
+    - gcloud artifacts docker images describe "$IMAGE_REPO:$IMAGE_TAG"
+
+# ---------- migrate (main only) ----------
+migrate:staging:
+  extends: [.rules_main_only, .gcp_auth]
+  stage: migrate
+  needs: ["push:image"]
+  resource_group: staging
+  script:
+    - >
+      gcloud run jobs deploy cpq-migrate-staging
+      --image "$IMAGE_REPO:$IMAGE_TAG" --region "$GCP_REGION"
+      --service-account "cpq-migrator@$GCP_PROJECT_ID.iam.gserviceaccount.com"
+      --set-secrets MIGRATION_DATABASE_URL=cpq-staging-migration-database-url:latest
+      --set-env-vars CPQ_REQUIRE_DATABASE_URL=1
+      --command alembic --args upgrade,head
+      --max-retries 0 --quiet
+    - gcloud run jobs execute cpq-migrate-staging --region "$GCP_REGION" --wait
+
+# ---------- deploy (main only) ----------
+deploy:staging:
+  extends: [.rules_main_only, .gcp_auth]
+  stage: deploy
+  needs: ["migrate:staging"]
+  resource_group: staging
+  script:
+    - >
+      gcloud run deploy cpq-staging
+      --image "$IMAGE_REPO:$IMAGE_TAG" --region "$GCP_REGION"
+      --service-account "cpq-runtime@$GCP_PROJECT_ID.iam.gserviceaccount.com"
+      --set-secrets DATABASE_URL=cpq-staging-database-url:latest
+      --set-env-vars CPQ_REQUIRE_DATABASE_URL=1
+      --max-instances 2 --allow-unauthenticated --quiet
+    - command -v curl >/dev/null || (apt-get update -qq && apt-get install -y -qq curl)
+    # Smoke check: health must report this commit's SHA.
+    - curl -fsS --retry 5 --retry-delay 5 "$STAGING_URL/api/health" | grep -q "\"version\":\"$CI_COMMIT_SHORT_SHA\""
+
+# ---------- manual reseed (recovery path) ----------
+staging:reseed:
+  extends: [.gcp_auth]
+  stage: deploy
+  needs: ["migrate:staging"] # same image as the pipeline; run it from the latest main pipeline only
+  resource_group: staging
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "merge_request_event"
+      when: manual
+      allow_failure: true # a never-clicked manual job must not block the pipeline
+  script:
+    - >
+      gcloud run jobs deploy cpq-seed-staging
+      --image "$IMAGE_REPO:$IMAGE_TAG" --region "$GCP_REGION"
+      --service-account "cpq-migrator@$GCP_PROJECT_ID.iam.gserviceaccount.com"
+      --set-secrets DATABASE_URL=cpq-staging-database-url:latest
+      --set-env-vars CPQ_REQUIRE_DATABASE_URL=1
+      --command python --args=-m,app.seed,--reset
+      --max-retries 0 --quiet
+    - gcloud run jobs execute cpq-seed-staging --region "$GCP_REGION" --wait
+
+# ---------- keep-alive (schedule only) ----------
+keepalive:
+  stage: test
+  image:
+    name: curlimages/curl:8.11.1
+    entrypoint: [""]
+  variables:
+    GIT_STRATEGY: none
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+  script:
+    - curl -fsS --retry 3 --retry-delay 20 "$STAGING_URL/api/health"
