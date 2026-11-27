@@ -106,7 +106,7 @@ The first staging deploy was run by the project owner with the same commands the
 
 They are also the grants the Cloud Build fallback needs if Docker-in-Docker does not work on the shared runners.
 
-**Run once the first pipeline proves DinD** (removes the Cloud Build fallback; until then these extra members are expected):
+**Done on 2026-11-27, after the first pipeline proved DinD:** these commands removed all the grants above, the legacy Cloud Build role, the bucket and the `cloudbuild` API. To restore the fallback, re-grant the three roles above and re-enable `cloudbuild.googleapis.com`.
 ```bash
 P=cpq-project-515816; CN=160000359021-compute@developer.gserviceaccount.com
 gcloud artifacts repositories remove-iam-policy-binding cpq --location=us-east4 --member=serviceAccount:$CN --role=roles/artifactregistry.writer --project $P
@@ -127,7 +127,7 @@ gcloud services disable cloudbuild.googleapis.com --project $P
      -d '{"sku":"HACK-1","name":"x","category_id":1,"created_at":"2026-01-01T00:00:00","updated_at":"2026-01-01T00:00:00"}'
    ```
 2. Supabase Dashboard > Project Settings > **Data API** (older UIs: Settings > API) > turn off "Enable Data API" > Save. (Menu path **not yet verified**.)
-3. Run the `curl` again. Expect a non-2xx status with no row data and no `42501`. Paste the status and body into the Jira ticket and into slice 011, QA step A11.
+3. Run the `curl` again. Expect a non-2xx status with no row data and no `42501`. Measured on 2026-11-27: `HTTP 503`, `{"code":"PGRST002",...,"message":"Could not query the database for the schema cache. Retrying."}`. Paste the status and body into the Jira ticket and into slice 011, QA step A11.
 4. Same for `categories` (note: no `updated_at`, that column does not exist):
    ```bash
    curl -s -w "
@@ -140,6 +140,8 @@ Evidence collected at build time (Data API still enabled): HTTP 401 / `42501` fo
 
 ## 3. Deploying
 Merge or push to `main`; every job must be green. Then `GET <staging>/api/health` shows `"version"` = the commit's short SHA. Migrations run in `migrate:staging` (Cloud Run job `cpq-migrate-staging`, `alembic upgrade head`, `--max-retries 0`); `deploy:staging` only runs if it succeeded. Cloud Run revisions can be rolled back by hand if needed.
+
+**Docs-only changes don't deploy.** A push or merge request that changes nothing under `backend/`, `frontend/`, `Dockerfile`, `.dockerignore` or `.gitlab-ci.yml` creates no pipeline. Examples: `docs/`, `README.md`, `CLAUDE.md`, `.claude/` or `spikes/`. The `workflow: rules` in `.gitlab-ci.yml` do this. Scheduled pipelines (`keepalive`) and manual ones (Build › Pipelines › **Run pipeline** on `main`) always run. Use a manual run when you need the `staging:reseed` button after a docs-only push.
 
 ## 4. The postgres tests must not be skipped
 `test:backend` sets `CPQ_REQUIRE_PG_TESTS=1` and `CPQ_TEST_POSTGRES_URL` (database `cpq_test`, `postgres:17` service). If the URL is missing, the postgres-marked tests fail with `CPQ_REQUIRE_PG_TESTS=1 but CPQ_TEST_POSTGRES_URL is not set` instead of skipping.
@@ -169,16 +171,16 @@ pg_restore --no-owner --no-privileges --dbname "$MIGRATION_DATABASE_URL" cpq-<da
 |---|---|
 | `sts` and `cloudresourcemanager` APIs | **Verified**: enabled, needed for WIF |
 | WIF pool/provider/binding commands, attribute names | **Verified**: all commands ran; provider `ACTIVE`; `create-cred-config` runs and produces a config for the provider |
-| `aud` matches the provider's allowed audience | **Verified by configuration** (default audience = `https://iam.googleapis.com/<provider>`); a real token exchange is **not yet verified** (first `main` pipeline) |
-| `deploy:staging` smoke check (health reports the commit SHA) | **Open** (first pipeline) |
-| apt `skopeo` in `google/cloud-sdk:594.0.0-slim` reads Docker 27 `docker save` archives | **Open** (Docker was down, not checked; `skopeo --version` is logged in the job; fallback: pinned `quay.io/skopeo/stable:v1.x`) |
-| Deployer roles (`run.admin`, `serviceAccountUser` x2, `artifactregistry.writer`) | Granted; **not yet exercised** (needs the first pipeline) |
+| `aud` matches the provider's allowed audience | **Verified** by the first `main` pipeline (#3124204929, `ef8e3d2`, all green, 2026-11-27): the token exchange works with the default audience `https://iam.googleapis.com/<provider>` |
+| `deploy:staging` smoke check (health reports the commit SHA) | **Verified** by the first `main` pipeline (#3124204929, `ef8e3d2`, all green, 2026-11-27): health reports `ef8e3d2d`; `CI_COMMIT_SHORT_SHA` is 8 characters on GitLab |
+| apt `skopeo` in `google/cloud-sdk:594.0.0-slim` reads Docker 27 `docker save` archives | **Verified** by the first `main` pipeline (#3124204929, `ef8e3d2`, all green, 2026-11-27) |
+| Deployer roles (`run.admin`, `serviceAccountUser` x2, `artifactregistry.writer`) | **Verified** by the first `main` pipeline (#3124204929, `ef8e3d2`, all green, 2026-11-27) |
 | Runtime and migrator secret-level access | **Verified**: jobs and service ran with only those bindings |
 | Cloud Run service, jobs, `0001 -> 0002`, seed, https redirect, JSON 404, no-cache | **Verified** on the live deploy |
 | Anon 401 / `42501` with Data API on | **Verified** (GET on the 3 tables; POST on products and categories) |
-| Data API off response (A11) and menu path | **Open** (human step) |
-| Docker-in-Docker on gitlab.com shared runners | **Open** (first pipeline). Fallback: Cloud Build, with the extra grants in 1.7 |
-| `push:image` via `skopeo` + Artifact Registry access token | **Open** (first pipeline) |
+| Data API off response (A11) and menu path | **Verified** 2026-11-27: the human disabled the Data API; the anon `curl` returns `HTTP 503` with code `PGRST002` ("Could not query the database for the schema cache"), no row data and no `42501` |
+| Docker-in-Docker on gitlab.com shared runners | **Verified** by the first `main` pipeline (#3124204929, `ef8e3d2`, all green, 2026-11-27). The Cloud Build fallback was removed (see 1.7) |
+| `push:image` via `skopeo` + Artifact Registry access token | **Verified** by the first `main` pipeline (#3124204929, `ef8e3d2`, all green, 2026-11-27) |
 | Free-tier pause rules, paused response, restore window | **Open** (first pause cycle) |
 | `pg_dump` 17 / `pg_restore` | **Open** |
 | Special-character password against the live pooler | **Open** (the staging password is alphanumeric) |

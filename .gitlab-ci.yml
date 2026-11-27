@@ -3,6 +3,7 @@
 # Branches / MRs : test + build:image
 # main           : test -> build -> push -> migrate -> deploy (staging), staging:reseed is manual
 # schedule       : keepalive only
+# docs-only push/MR (nothing under backend/, frontend/, Dockerfile, .dockerignore, .gitlab-ci.yml): no pipeline
 #
 # CI/CD variables (Settings > CI/CD > Variables, Protected, none secret):
 #   GCP_PROJECT_ID, GCP_REGION, GCP_WIF_PROVIDER, GCP_CI_SA, AR_REPO, STAGING_URL
@@ -10,13 +11,33 @@
 
 stages: [test, build, push, migrate, deploy]
 
+# Docs-only changes don't start a pipeline. A push or MR whose changes are all outside
+# the paths below (docs/, *.md, .claude/, spikes/) creates no pipeline. Schedules (keepalive)
+# and manual "Run pipeline" (web) always run, e.g. to get the staging:reseed button.
+.code_paths: &code_paths
+  - backend/**/*
+  - frontend/**/*
+  - Dockerfile
+  - .dockerignore
+  - .gitlab-ci.yml
+
 workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "web"
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *code_paths
+        compare_to: refs/heads/main
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: never # docs-only merge request
     - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
       when: never # the merge request pipeline already covers this branch
     - if: $CI_COMMIT_BRANCH
+      changes:
+        paths: *code_paths
+    - if: $CI_COMMIT_BRANCH
+      when: never # docs-only push
 
 variables:
   UV_VERSION: "0.13.9"

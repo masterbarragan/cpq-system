@@ -148,7 +148,11 @@ Verified on the real GCP project and Supabase (first deploy run from the owner's
 - Design choice: `push:image` copies the `docker save` artifact to Artifact Registry with `skopeo` (login via stdin; no second Docker daemon, no rebuild); `deploy:staging` ends with a health smoke check on the commit SHA. Unverified until the first pipeline.
 - The `CPQ_REQUIRE_PG_TESTS` switch fails postgres-marked tests in the setup phase (pytest reports them as errors, exit code non-zero, with the exact message), and is covered by `backend/tests/test_require_pg_switch.py`.
 
-Still open: DinD on shared runners, WIF token exchange and deployer roles from a real pipeline, `skopeo` push, Data API off response (A11), pause rules, `pg_dump`/`pg_restore`, special-character password.
+- **First `main` pipeline (#3124204929, `ef8e3d2`, 2026-11-27): all green.** Verified: DinD on gitlab.com shared runners, the WIF token exchange and the deployer roles, the `skopeo` push, the Postgres tests run (not skipped) with `CPQ_REQUIRE_PG_TESTS=1`, and the deploy smoke check (`version` = `ef8e3d2d`, since GitLab's `CI_COMMIT_SHORT_SHA` is 8 characters). The Cloud Build fallback grants, bucket and API were removed afterwards (`docs/deploy/staging.md` 1.7), so QA step P9 should show only `cpq-ci-deployer` as Artifact Registry writer.
+
+- **Data API off (A11), 2026-11-27:** with the Data API disabled, the anon `curl` returns `HTTP 503`, body `{"code":"PGRST002","details":null,"hint":null,"message":"Could not query the database for the schema cache. Retrying."}` (measured 2026-11-27). PostgREST still answers but no longer exposes the schema: no row data, no `42501`.
+
+Still open: pause rules, `pg_dump`/`pg_restore`, special-character password.
 
 ## Pricing examples
 Not applicable: no pricing behaviour.
@@ -214,7 +218,7 @@ No new screens and no frontend changes. The existing screens are served at the s
 | A8 | AC7 | `GET $S/price-books`; `GET $S/pricing`; `GET $S/` | 200 each | `text/html`; contains `<div id="root"></div>` and `cpq.theme`; `Cache-Control: no-cache` |
 | A9 | AC7 | `GET $S/assets/<an index-*.js path from A8's body>`; `GET $S/assets/missing-abc123.js` | 200 / 404 | JS with `Cache-Control: public, max-age=31536000, immutable` / not `index.html` |
 | A10 | AC9 | **Build-time evidence only** (human, before disabling the Data API): `curl -s -w "\nHTTP %{http_code}\n" "https://<ref>.supabase.co/rest/v1/products?select=*&limit=3" -H "apikey: <ANON_KEY>"`, same for `categories` and `alembic_version` | 401 | `{"code":"42501",…,"message":"permission denied for table products"}` (resp. `categories`, `alembic_version`). QA checks the pasted output exists on the Jira ticket |
-| A11 | AC9 | Data API disabled (normal state): the A10 `curl` for `products`, `categories`, `alembic_version` | non-2xx (exact code: **verify during build**, paste here: `____`) | no row data, no `42501` in the body (PostgREST is off) |
+| A11 | AC9 | Data API disabled (normal state): the A10 `curl` for `products`, `categories`, `alembic_version` | non-2xx: `HTTP 503`, body `{"code":"PGRST002","details":null,"hint":null,"message":"Could not query the database for the schema cache. Retrying."}` (measured 2026-11-27) | no row data, no `42501` in the body (PostgREST is off) |
 | A12 | AC9 | `curl -s -w "\nHTTP %{http_code}\n" -X POST "https://<ref>.supabase.co/rest/v1/products" -H "apikey: <ANON_KEY>" -H "Content-Type: application/json" -H "Prefer: return=representation" -d '{"sku":"HACK-1","name":"x","category_id":1,"created_at":"2026-01-01T00:00:00","updated_at":"2026-01-01T00:00:00"}'` | non-2xx, never `201` (before disabling: `401` / `42501`) | no row created (check S7) |
 | A13 | AC10 | `GET $S/api/products` after P15 (data changed, then `staging:reseed`) | 200 | `items[0].name` = `Cat6A Patch Cable, 50-pack`; `total` = 10 |
 
