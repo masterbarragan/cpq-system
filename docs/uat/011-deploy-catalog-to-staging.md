@@ -23,7 +23,7 @@ The GitLab pipeline only runs from a commit on `main`, and nothing may be commit
 **GitLab setup (before Phase 2):** do this in GitLab › Settings › CI/CD.
 - Create the 6 variables from `docs/deploy/staging.md`: `GCP_PROJECT_ID`, `GCP_REGION`, `GCP_WIF_PROVIDER`, `GCP_CI_SA`, `AR_REPO`, `STAGING_URL`.
 - Confirm `main` is protected.
-- Create the "staging keep-alive" schedule, `0 6 */3 * *`.
+- Create the "staging keep-alive" schedule, `0 6 */5 * *` (timezone `America/Bogota`).
 
 **Phase 2, after `/approve 011` and the push:** the first real pipeline.
 - **Run then:** P1, P2, P4–P7, P10, P13, P16 and P17, plus A1 and A2 with the commit's SHA.
@@ -96,7 +96,7 @@ For the CI and infrastructure ACs, which have no app screen.
 | P13 | AC6 | `migrate:staging` log and Cloud Run › Jobs › `cpq-migrate-staging` › latest execution logs | `Running upgrade 0001 -> 0002` (first run) or no-op; exit 0; no seed step anywhere in the job |  |  |
 | P14 | AC9 | Supabase Dashboard › Project Settings › Data API | "Enable Data API" is off. Screenshot on the Jira ticket |  |  |
 | P15 | AC10 | In SQL Editor run `UPDATE products SET name = 'X' WHERE id = 1;`, then run `staging:reseed` twice (P1 pipeline › play) | both runs green; job log ends `Seeded (reset=True, empty=False).`; A13, S10, U6 pass |  |  |
-| P16 | AC11 | GitLab › Build › Pipeline schedules | schedule "staging keep-alive", cron `0 6 */3 * *`, target `main`, active; `STAGING_URL` variable set |  |  |
+| P16 | AC11 | GitLab › Build › Pipeline schedules | schedule "staging keep-alive", cron `0 6 */5 * *` (timezone `America/Bogota`), target `main`, active; `STAGING_URL` variable set |  |  |
 | P17 | AC11 | Click "Run" (play) on the schedule | the new pipeline has **only** `keepalive`; green; log shows the A1 JSON |  |  |
 | P18 | AC12 | Open `docs/deploy/staging.md` and `README.md` | staging.md has every AC12 item (setup with `us-east4`/`us-east-2` and `masterbarragan/cpq-system`, Data API step, first-time reseed, reseed, `pg_dump`/`pg_restore` with client 17, paused-project restore, keep-alive, team-only warning). README "Staging" section shows `$S` and the team-only note |  |  |
 

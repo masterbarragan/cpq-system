@@ -121,8 +121,8 @@ Values come from spike 009 (`docs/spikes/009-cloud-run-supabase.md`, measured 20
   - It is the **only** way staging data is seeded, besides the one **documented first-time run** (`docs/deploy/staging.md`: run `staging:reseed` once after the first green deploy).
   - _Coverage: API A6, A13 · SQL S6, S9, S10 · UI U6 · Pipeline P15_
 - **AC11 (keep-alive against the free-tier pause):**
-  - A GitLab pipeline schedule (Build › Pipeline schedules) "staging keep-alive", cron `0 6 */3 * *`, target branch `main`, active.
-  - The job `keepalive` (image `curlimages/curl:8.11.1`, `rules: - if: $CI_PIPELINE_SOURCE == "schedule"`) runs `curl -fsS --retry 3 --retry-delay 20 "$STAGING_URL/api/health"`; `/api/health` runs `SELECT 1` through the pooler. `*/3` restarts each month, so the longest gap is about 4 days, below the 7-day pause rule.
+  - A GitLab pipeline schedule (Build › Pipeline schedules) "staging keep-alive", cron `0 6 */5 * *` (timezone `America/Bogota`), target branch `main`, active.
+  - The job `keepalive` (image `curlimages/curl:8.11.1`, `rules: - if: $CI_PIPELINE_SOURCE == "schedule"`) runs `curl -fsS --retry 3 --retry-delay 20 "$STAGING_URL/api/health"`; `/api/health` runs `SELECT 1` through the pooler. `*/5` restarts each month, so the longest gap is about 5 days (26th → 1st of a 30-day month), below the 7-day pause rule.
   - **Verify during build / first pause cycle:** the free-tier rule (paused after about 7 days of inactivity), whether pooler traffic counts as activity, the paused-state response and the restore window (about 90 days) are UNVERIFIED in 009. `docs/deploy/staging.md` keeps the manual restore as the fallback.
   - _Coverage: API A1 (the endpoint the job calls) · SQL: n/a · UI: n/a · Pipeline P16, P17_
 - **AC12 (docs + README):**
@@ -151,6 +151,7 @@ Verified on the real GCP project and Supabase (first deploy run from the owner's
 - **First `main` pipeline (#3124204929, `ef8e3d2`, 2026-11-27): all green.** Verified: DinD on gitlab.com shared runners, the WIF token exchange and the deployer roles, the `skopeo` push, the Postgres tests run (not skipped) with `CPQ_REQUIRE_PG_TESTS=1`, and the deploy smoke check (`version` = `ef8e3d2d`, since GitLab's `CI_COMMIT_SHORT_SHA` is 8 characters). The Cloud Build fallback grants, bucket and API were removed afterwards (`docs/deploy/staging.md` 1.7), so QA step P9 should show only `cpq-ci-deployer` as Artifact Registry writer.
 
 - **Data API off (A11), 2026-11-27:** with the Data API disabled, the anon `curl` returns `HTTP 503`, body `{"code":"PGRST002","details":null,"hint":null,"message":"Could not query the database for the schema cache. Retrying."}` (measured 2026-11-27). PostgREST still answers but no longer exposes the schema: no row data, no `42501`.
+- **Keep-alive schedule, 2026-11-27:** created by the human as `0 6 */5 * *`, `America/Bogota`, on `main`. That keeps the longest gap at about 5 days instead of the planned 4, which is still under the 7-day pause rule; the human chose to keep it. A manual run (pipeline #3124294728, source `schedule`) had only the `keepalive` job and was green (P16, P17).
 
 Still open: pause rules, `pg_dump`/`pg_restore`, special-character password.
 
@@ -268,7 +269,7 @@ For the CI and infrastructure ACs, which have no app screen.
 | P13 | AC6 | `migrate:staging` log and Cloud Run › Jobs › `cpq-migrate-staging` › latest execution logs | `Running upgrade 0001 -> 0002` (first run) or no-op; exit 0; no seed step anywhere in the job |
 | P14 | AC9 | Supabase Dashboard › Project Settings › Data API | "Enable Data API" is off. Screenshot on the Jira ticket |
 | P15 | AC10 | In SQL Editor run `UPDATE products SET name = 'X' WHERE id = 1;`, then run `staging:reseed` twice (P1 pipeline › play) | both runs green; job log ends `Seeded (reset=True, empty=False).`; A13, S10, U6 pass |
-| P16 | AC11 | GitLab › Build › Pipeline schedules | schedule "staging keep-alive", cron `0 6 */3 * *`, target `main`, active; `STAGING_URL` variable set |
+| P16 | AC11 | GitLab › Build › Pipeline schedules | schedule "staging keep-alive", cron `0 6 */5 * *` (timezone `America/Bogota`), target `main`, active; `STAGING_URL` variable set |
 | P17 | AC11 | Click "Run" (play) on the schedule | the new pipeline has **only** `keepalive`; green; log shows the A1 JSON |
 | P18 | AC12 | Open `docs/deploy/staging.md` and `README.md` | staging.md has every AC12 item (setup with `us-east4`/`us-east-2` and `masterbarragan/cpq-system`, Data API step, first-time reseed, reseed, `pg_dump`/`pg_restore` with client 17, paused-project restore, keep-alive, team-only warning). README "Staging" section shows `$S` and the team-only note |
 

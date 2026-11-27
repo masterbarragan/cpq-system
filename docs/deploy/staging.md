@@ -96,7 +96,7 @@ All 6: **Protected** on, **Masked** off, none is a secret. `main` must be a **pr
 | `AR_REPO` | `cpq` |
 | `STAGING_URL` | `https://cpq-staging-160000359021.us-east4.run.app` |
 
-Also create the schedule: Build > Pipeline schedules > New: description `staging keep-alive`, cron `0 6 */3 * *`, target branch `main`, active (section 7).
+Also create the schedule: Build > Pipeline schedules > New: description `staging keep-alive`, cron `0 6 */5 * *` (timezone `America/Bogota`), target branch `main`, active (section 7).
 
 ### 1.7 First deploy from the owner's machine (done, before the first pipeline)
 The first staging deploy was run by the project owner with the same commands the pipeline uses (image tag `<sha>-local`; `gcloud run jobs deploy/execute` for `cpq-migrate-staging` (`0001 -> 0002`) and `cpq-seed-staging`; `gcloud run deploy cpq-staging`). Docker was not running on that machine, so the image was built with **Cloud Build** from the same `Dockerfile`. That needed these extra grants for the default compute service account `160000359021-compute@developer.gserviceaccount.com`; CI does not use them:
@@ -155,7 +155,7 @@ No DB URL, password or project ref in the repo, image, pipeline logs or `/api/he
 - **Later:** GitLab > Build > Pipelines > the latest `main` pipeline > job `staging:reseed` > Run. It deploys `cpq-seed-staging` on that pipeline's image and executes it. It `needs: migrate:staging`, so it only appears runnable after migrate succeeded. **Run reseed from the latest `main` pipeline only** (an older pipeline would deploy an older image). Result: 7 categories, 10 products; running it twice gives the same state. It deletes the catalog data first.
 
 ## 7. Keep-alive and the paused-project restore
-- Schedule `staging keep-alive`, `0 6 */3 * *`, target `main`. The `keepalive` job (`curlimages/curl:8.11.1`) calls `$STAGING_URL/api/health`, which runs `SELECT 1` through the pooler. Longest gap about 4 days, below the free tier's roughly 7-day inactivity pause (**unverified**: whether pooler traffic counts as activity, the exact rule, the paused-state response).
+- Schedule `staging keep-alive`, `0 6 */5 * *` (timezone `America/Bogota`), target `main`. The `keepalive` job (`curlimages/curl:8.11.1`) calls `$STAGING_URL/api/health`, which runs `SELECT 1` through the pooler. Longest gap about 5 days, below the free tier's roughly 7-day inactivity pause (**unverified**: whether pooler traffic counts as activity, the exact rule, the paused-state response).
 - **If the project is paused:** Supabase Dashboard > the project > **Restore project**, wait a few minutes. `/api/health` returns 200 again with no redeploy (the app uses `NullPool`). While paused, `/api/health` returns 503.
 
 ## 8. Backup and restore (manual)
