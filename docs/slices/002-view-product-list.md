@@ -133,7 +133,7 @@ Route `/` redirects to `/catalog`. Routes `/price-books` and `/pricing` exist wi
 - Theme resolution: `localStorage["cpq.theme"]` if set, else `matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'`. While nothing is stored, a `matchMedia` change listener re-applies the theme live. Density has no OS signal: stored value or `compact`.
 - frontend-dev updates style guide §2.5 ("Default: dark + compact") to: "Theme follows `prefers-color-scheme` until the user chooses; density defaults to compact".
 - States: loading skeleton (§4.10), error (§4.11), empty "no data yet" (§4.3) without CTA.
-- Test ids: `stepper`, `step-catalog`, `step-price-books`, `step-pricing`, `product-table`, `product-row`, `status-badge`, `product-count`, `empty-state`, `error-state`, `loading`, `retry`.
+- Test ids: `stepper`, `step-catalog`, `step-price-books`, `step-pricing`, `product-table`, `product-row-<SKU>` (keyed by SKU since the test-id backfill; was `product-row`), `status-badge`, `product-count`, `empty-state`, `error-state`, `loading`, `retry`.
 
 ## QA test steps
 

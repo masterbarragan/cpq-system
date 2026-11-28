@@ -12,13 +12,13 @@ const s = stylex.create({
 export function PlaceholderPage({ title, sentence, testId }: { title: string; sentence: string; testId: string }) {
   return (
     <>
-      <h1 {...stylex.props(s.h1)}>{title}</h1>
+      <h1 data-testid={`${testId}-title`} {...stylex.props(s.h1)}>{title}</h1>
       <Panel labelledBy={`${testId}-na`} testId={testId}>
-        <div {...stylex.props(s.body)}>
-          <h2 id={`${testId}-na`} {...stylex.props(s.h2)}>
+        <div data-testid={`${testId}-body`} {...stylex.props(s.body)}>
+          <h2 id={`${testId}-na`} data-testid={`${testId}-heading`} {...stylex.props(s.h2)}>
             Not available yet
           </h2>
-          <p {...stylex.props(s.text)}>{sentence}</p>
+          <p data-testid={`${testId}-text`} {...stylex.props(s.text)}>{sentence}</p>
         </div>
       </Panel>
     </>

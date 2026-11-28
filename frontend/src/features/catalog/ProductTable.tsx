@@ -65,7 +65,7 @@ export function ProductTable({ products, query, onSortChange, onClearSearch, bus
             >
               {c.label}
               {active && (
-                <span aria-hidden="true" {...stylex.props(s.arrow)}>
+                <span aria-hidden="true" data-testid={`col-${c.id}-arrow`} {...stylex.props(s.arrow)}>
                   {query.order === 'asc' ? '↑' : '↓'}
                 </span>
               )}
@@ -96,13 +96,17 @@ export function ProductTable({ products, query, onSortChange, onClearSearch, bus
         }
       >
         {(p) => (
-          <Row id={p.id} data-testid="product-row" {...stylex.props(rowMarker, t.tr, ui.focusRingInset)}>
-            <Cell {...stylex.props(t.td, t.cSku, ui.focusRingInset)}>{p.sku}</Cell>
-            <Cell {...stylex.props(t.td, t.cName, ui.focusRingInset)}>
+          <Row id={p.id} data-testid={`product-row-${p.sku}`} {...stylex.props(rowMarker, t.tr, ui.focusRingInset)}>
+            <Cell data-testid={`product-cell-${p.sku}-sku`} {...stylex.props(t.td, t.cSku, ui.focusRingInset)}>
+              {p.sku}
+            </Cell>
+            <Cell data-testid={`product-cell-${p.sku}-name`} {...stylex.props(t.td, t.cName, ui.focusRingInset)}>
               <span title={p.name}>{p.name}</span>
             </Cell>
-            <Cell {...stylex.props(t.td, t.cCat, ui.focusRingInset)}>{p.category.name}</Cell>
-            <Cell {...stylex.props(t.td, ui.focusRingInset)}>
+            <Cell data-testid={`product-cell-${p.sku}-category`} {...stylex.props(t.td, t.cCat, ui.focusRingInset)}>
+              {p.category.name}
+            </Cell>
+            <Cell data-testid={`product-cell-${p.sku}-status`} {...stylex.props(t.td, ui.focusRingInset)}>
               <StatusBadge active={p.is_active} />
             </Cell>
           </Row>

@@ -8,10 +8,10 @@ const ROWS = [0, 1, 2, 3, 4, 5, 6, 7];
 export function LoadingTable() {
   return (
     <div data-testid="loading" aria-busy="true">
-      <span role="status" {...stylex.props(ui.srOnly)}>
+      <span role="status" data-testid="loading-status" {...stylex.props(ui.srOnly)}>
         Loading products
       </span>
-      <table aria-hidden="true" {...stylex.props(t.table)}>
+      <table aria-hidden="true" data-testid="loading-table" {...stylex.props(t.table)}>
         <thead>
           <tr>
             <th {...stylex.props(t.th, t.wSku)}>SKU</th>

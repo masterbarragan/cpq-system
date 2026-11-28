@@ -13,7 +13,7 @@ const AXE_OPTIONS = {
   rules: { 'color-contrast': { enabled: false } },
 };
 
-const skus = () => screen.getAllByTestId('product-row').map((r) => within(r).getAllByRole('rowheader')[0]?.textContent);
+const skus = () => screen.getAllByTestId(/^product-row-/).map((r) => within(r).getAllByRole('rowheader')[0]?.textContent);
 const sortAttr = () => ['sku', 'name', 'category', 'status'].map((c) => screen.getByTestId(`col-${c}`).getAttribute('aria-sort'));
 
 async function ready() {
@@ -145,7 +145,7 @@ describe('sorting (AC5)', () => {
     vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((res) => (release = res))));
     await user.click(screen.getByTestId('col-status'));
     await waitFor(() => expect(screen.getByTestId('product-table')).toHaveAttribute('aria-busy', 'true'));
-    expect(screen.getAllByTestId('product-row')).toHaveLength(10);
+    expect(screen.getAllByTestId(/^product-row-/)).toHaveLength(10);
     expect(screen.queryByTestId('loading')).toBeNull();
     release(new Response(JSON.stringify({ items: [], total: 0 }), { status: 200 }));
     await waitFor(() => expect(screen.getByTestId('product-table')).toHaveAttribute('aria-busy', 'false'));

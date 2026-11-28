@@ -59,8 +59,8 @@ export function CatalogPage() {
 
   return (
     <Panel labelledBy="catalog-title" testId="catalog-panel">
-      <div {...stylex.props(s.head)}>
-        <h1 id="catalog-title" {...stylex.props(s.h1)}>
+      <div data-testid="catalog-head" {...stylex.props(s.head)}>
+        <h1 id="catalog-title" data-testid="catalog-title" {...stylex.props(s.h1)}>
           Catalog
         </h1>
         {total !== undefined && (

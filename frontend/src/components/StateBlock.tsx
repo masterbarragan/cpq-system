@@ -41,13 +41,18 @@ interface Props extends Omit<HTMLAttributes<HTMLDivElement>, 'className' | 'styl
 
 /** Layout shared by "no data yet" (4.3) and load errors (4.11). The caller passes role / data-testid. */
 export function StateBlock({ title, text, glyph = '∅', tone = 'neutral', children, ...rest }: Props) {
+  const id = rest['data-testid'];
   return (
     <div {...rest} {...stylex.props(s.block)}>
-      <div aria-hidden="true" {...stylex.props(s.icon)}>
+      <div aria-hidden="true" data-testid={id && `${id}-icon`} {...stylex.props(s.icon)}>
         {glyph}
       </div>
-      <p {...stylex.props(s.title, tone === 'error' && s.titleError)}>{title}</p>
-      <p {...stylex.props(s.text)}>{text}</p>
+      <p data-testid={id && `${id}-title`} {...stylex.props(s.title, tone === 'error' && s.titleError)}>
+        {title}
+      </p>
+      <p data-testid={id && `${id}-text`} {...stylex.props(s.text)}>
+        {text}
+      </p>
       {children}
     </div>
   );

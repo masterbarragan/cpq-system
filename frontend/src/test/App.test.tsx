@@ -26,7 +26,7 @@ describe('catalog screen (AC2, AC3)', () => {
     expect(await screen.findByTestId('product-count')).toHaveTextContent('10 products');
     const table = screen.getByRole('grid', { name: 'Products' });
     expect(within(table).getAllByRole('columnheader').map((c) => c.textContent?.replace('↑', ''))).toEqual(['SKU', 'Name', 'Category', 'Status']);
-    const rows = screen.getAllByTestId('product-row');
+    const rows = screen.getAllByTestId(/^product-row-/);
     expect(rows).toHaveLength(10);
     expect(rows[0]).toHaveTextContent('CAB-CAT6A-50');
     expect(rows[9]).toHaveTextContent('UPS-3KVA-RM');
@@ -44,7 +44,7 @@ describe('catalog screen (AC2, AC3)', () => {
     mockFetchOk();
     renderApp();
     await catalogLoaded();
-    const rows = screen.getAllByTestId('product-row');
+    const rows = screen.getAllByTestId(/^product-row-/);
     const labels = rows.map((r) => within(r).getByTestId('status-badge').textContent);
     expect(labels.filter((l) => l === 'Inactive')).toHaveLength(2);
     expect(labels.filter((l) => l === 'Active')).toHaveLength(8);
@@ -187,7 +187,7 @@ describe('empty, loading and error states (AC6, AC7)', () => {
     expect(within(empty).getByText('Products you add to the catalog will appear here.')).toBeInTheDocument();
     expect(within(empty).queryByRole('button')).toBeNull();
     expect(screen.getByTestId('step-catalog')).toHaveTextContent('0 products');
-    expect(screen.queryAllByTestId('product-row')).toHaveLength(0);
+    expect(screen.queryAllByTestId(/^product-row-/)).toHaveLength(0);
   });
 
   it('shows aria-busy skeleton rows while the request is in flight', () => {
@@ -208,7 +208,7 @@ describe('empty, loading and error states (AC6, AC7)', () => {
     expect(within(err).getByText('Could not load products')).toBeInTheDocument();
     mockFetchOk();
     await user.click(screen.getByTestId('retry'));
-    await waitFor(() => expect(screen.getAllByTestId('product-row')).toHaveLength(10));
+    await waitFor(() => expect(screen.getAllByTestId(/^product-row-/)).toHaveLength(10));
     expect(screen.queryByTestId('error-state')).toBeNull();
   });
 

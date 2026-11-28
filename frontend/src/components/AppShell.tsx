@@ -108,20 +108,20 @@ export function AppShell() {
   };
 
   return (
-    <div {...stylex.props(s.page)}>
-      <header {...stylex.props(s.header)}>
-        <div {...stylex.props(s.brand)}>
-          <span {...stylex.props(s.mark)} aria-hidden="true" />
-          CPQ
+    <div data-testid="app-shell" {...stylex.props(s.page)}>
+      <header data-testid="app-header" {...stylex.props(s.header)}>
+        <div data-testid="app-brand" {...stylex.props(s.brand)}>
+          <span data-testid="app-brand-mark" {...stylex.props(s.mark)} aria-hidden="true" />
+          <span data-testid="app-brand-name">CPQ</span>
         </div>
         <nav aria-label="CPQ workflow" data-testid="stepper" {...stylex.props(s.nav)}>
-          <ol {...stylex.props(s.list)}>
+          <ol data-testid="stepper-list" {...stylex.props(s.list)}>
             {STEPS.map((step, i) => {
               const state = stepState(i, currentIndex);
               return (
                 <Fragment key={step.id}>
-                  {i > 0 && <li aria-hidden="true" {...stylex.props(i - 1 === currentIndex ? s.lineDone : s.lineLater)} />}
-                  <li>
+                  {i > 0 && <li aria-hidden="true" data-testid={`step-line-${STEPS[i - 1]?.id ?? i}`} {...stylex.props(i - 1 === currentIndex ? s.lineDone : s.lineLater)} />}
+                  <li data-testid={`step-item-${step.id}`}>
                     <NavLink
                       to={step.to}
                       aria-current={state === 'current' ? 'step' : undefined}
@@ -131,13 +131,14 @@ export function AppShell() {
                     >
                       <span
                         aria-hidden="true"
+                        data-testid={`step-${step.id}-num`}
                         {...stylex.props(s.num, state === 'current' && s.numCurrent, state === 'next' && s.numNext, state === 'later' && s.numLater)}
                       >
                         {step.num}
                       </span>
-                      <span {...stylex.props(s.text)}>
-                        <span {...stylex.props(s.title, state === 'current' && s.titleCurrent)}>{step.title}</span>
-                        <span {...stylex.props(s.sub, state === 'current' && s.subCurrent)}>{sub[step.id]}</span>
+                      <span data-testid={`step-${step.id}-text`} {...stylex.props(s.text)}>
+                        <span data-testid={`step-${step.id}-title`} {...stylex.props(s.title, state === 'current' && s.titleCurrent)}>{step.title}</span>
+                        <span data-testid={`step-${step.id}-sub`} {...stylex.props(s.sub, state === 'current' && s.subCurrent)}>{sub[step.id]}</span>
                       </span>
                     </NavLink>
                   </li>
@@ -146,7 +147,7 @@ export function AppShell() {
             })}
           </ol>
         </nav>
-        <div {...stylex.props(s.actions)}>
+        <div data-testid="app-actions" {...stylex.props(s.actions)}>
           <Button
             variant="surface"
             size="chip"
@@ -167,7 +168,7 @@ export function AppShell() {
           </Button>
         </div>
       </header>
-      <main {...stylex.props(s.main)}>
+      <main data-testid="app-main" {...stylex.props(s.main)}>
         <Outlet />
       </main>
     </div>
