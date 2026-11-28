@@ -1,15 +1,22 @@
 # CPQ pipeline (slice 011). See docs/deploy/staging.md.
 #
-# Branches / MRs : test + build:image
-# main           : test -> build -> push -> migrate -> deploy (staging), staging:reseed is manual
-# schedule       : keepalive only
+# main      : test:backend + test:frontend + build:image (in parallel) -> release:staging
+#             (push image -> migrate -> deploy -> smoke check, one job). staging:reseed is manual.
+# MR/branch : only the test job whose side changed; build:image only if the image recipe changed
+# schedule  : keepalive only
 # docs-only push/MR (nothing under backend/, frontend/, Dockerfile, .dockerignore, .gitlab-ci.yml): no pipeline
+#
+# Speed rules (keep them when editing this file):
+#   - Every job pays ~10-25 s of runner start + image pull. Don't split work that runs in sequence
+#     on the same image into separate jobs.
+#   - Use slim images. A new commit cancels the older pipeline's interruptible jobs.
+#   - main always runs both test suites: it is the deploy gate.
 #
 # CI/CD variables (Settings > CI/CD > Variables, Protected, none secret):
 #   GCP_PROJECT_ID, GCP_REGION, GCP_WIF_PROVIDER, GCP_CI_SA, AR_REPO, STAGING_URL
 # No service-account key exists anywhere: GCP access is Workload Identity Federation (id_tokens).
 
-stages: [test, build, push, migrate, deploy]
+stages: [test, build, deploy]
 
 # Docs-only changes don't start a pipeline. A push or MR whose changes are all outside
 # the paths below (docs/, *.md, .claude/, spikes/) creates no pipeline. Schedules (keepalive)
@@ -21,7 +28,28 @@ stages: [test, build, push, migrate, deploy]
   - .dockerignore
   - .gitlab-ci.yml
 
+.backend_paths: &backend_paths
+  - backend/**/*
+  - .gitlab-ci.yml
+
+.frontend_paths: &frontend_paths
+  - frontend/**/*
+  - .gitlab-ci.yml
+
+# What the image build depends on beyond code that the test jobs already compile and build.
+.image_paths: &image_paths
+  - Dockerfile
+  - .dockerignore
+  - backend/pyproject.toml
+  - backend/uv.lock
+  - backend/.python-version
+  - frontend/package.json
+  - frontend/package-lock.json
+  - .gitlab-ci.yml
+
 workflow:
+  auto_cancel:
+    on_new_commit: interruptible # a new push cancels the older pipeline's test/build jobs
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -39,18 +67,62 @@ workflow:
     - if: $CI_COMMIT_BRANCH
       when: never # docs-only push
 
+default:
+  interruptible: true # deploy jobs override this
+
 variables:
   UV_VERSION: "0.13.9"
   CLOUD_SDK_IMAGE: "google/cloud-sdk:594.0.0-slim"
   IMAGE_REPO: "$GCP_REGION-docker.pkg.dev/$GCP_PROJECT_ID/$AR_REPO/cpq"
   IMAGE_TAG: "$CI_COMMIT_SHORT_SHA"
+  GIT_DEPTH: "1"
+  FF_USE_FASTZIP: "true"
+  ARTIFACT_COMPRESSION_LEVEL: "fastest"
+  CACHE_COMPRESSION_LEVEL: "fastest"
 
 # ---------- rule templates ----------
-.rules_everywhere:
+# main (push or manual run): always. Elsewhere: only when the given paths changed.
+.rules_backend:
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
-    - when: on_success
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "merge_request_event"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *backend_paths
+        compare_to: refs/heads/main
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: never
+    - changes:
+        paths: *backend_paths
+
+.rules_frontend:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "merge_request_event"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *frontend_paths
+        compare_to: refs/heads/main
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: never
+    - changes:
+        paths: *frontend_paths
+
+.rules_image:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "merge_request_event"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *image_paths
+        compare_to: refs/heads/main
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: never
+    - changes:
+        paths: *image_paths
 
 .rules_main_only:
   rules:
@@ -62,6 +134,7 @@ variables:
 # ---------- GCP keyless auth (WIF) ----------
 .gcp_auth:
   image: $CLOUD_SDK_IMAGE
+  interruptible: false # never cancel a job that is changing staging
   id_tokens:
     GCP_ID_TOKEN:
       aud: https://iam.googleapis.com/$GCP_WIF_PROVIDER
@@ -82,12 +155,11 @@ variables:
 
 # ---------- test ----------
 test:backend:
-  extends: .rules_everywhere
+  extends: .rules_backend
   stage: test
   image: python:3.12-slim
   services:
-    - name: postgres:17
-      alias: postgres
+    - postgres:17 # reachable as host "postgres"
   variables:
     POSTGRES_DB: cpq_test # the conftest guard requires "test" in the database name
     POSTGRES_USER: postgres
@@ -97,12 +169,14 @@ test:backend:
     UV_PYTHON_DOWNLOADS: never
     UV_LINK_MODE: copy
     UV_CACHE_DIR: "$CI_PROJECT_DIR/.uv-cache"
+    PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    PIP_ROOT_USER_ACTION: ignore
   cache:
     key:
       files: [backend/uv.lock]
     paths: [.uv-cache/]
   script:
-    - pip install --no-cache-dir "uv==$UV_VERSION"
+    - pip install --no-cache-dir -q "uv==$UV_VERSION"
     - cd backend
     - uv sync --frozen
     - uv run ruff check .
@@ -110,9 +184,13 @@ test:backend:
     - uv run pytest -rs -v
 
 test:frontend:
-  extends: .rules_everywhere
+  extends: .rules_frontend
   stage: test
-  image: node:22
+  image: node:22-slim # same base the Dockerfile builds with; ~15 s faster to pull than node:22
+  variables:
+    NPM_CONFIG_UPDATE_NOTIFIER: "false"
+    NPM_CONFIG_FUND: "false"
+    NPM_CONFIG_AUDIT: "false"
   cache:
     key:
       files: [frontend/package-lock.json]
@@ -122,16 +200,16 @@ test:frontend:
     - npm ci --cache .npm --prefer-offline
     - npm run test
     - npm run lint
-    - npm run typecheck
+    - npm run build # tsc --noEmit (typecheck) + vite build, so MRs prove the bundle builds
 
-# ---------- build (once; push re-uses the artifact) ----------
+# ---------- build (once; release re-uses the artifact) ----------
 build:image:
-  extends: .rules_everywhere
+  extends: .rules_image
   stage: build
+  needs: [] # runs alongside the tests; release:staging still waits for both test jobs
   image: docker:27.5.1
   services:
     - docker:27.5.1-dind
-  needs: ["test:backend", "test:frontend"]
   variables:
     DOCKER_HOST: tcp://docker:2376
     DOCKER_TLS_CERTDIR: "/certs"
@@ -143,7 +221,7 @@ build:image:
       docker info >/dev/null
   script:
     - docker build --build-arg CPQ_VERSION="$CI_COMMIT_SHORT_SHA" -t "cpq:$CI_COMMIT_SHORT_SHA" .
-    # Only the default branch needs the image afterwards (push:image); other refs just prove it builds.
+    # Only the default branch needs the image afterwards (release:staging); other refs just prove it builds.
     - |
       if [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ] && [ "$CI_PIPELINE_SOURCE" != "merge_request_event" ]; then
         docker save -o cpq-image.tar "cpq:$CI_COMMIT_SHORT_SHA"
@@ -153,27 +231,26 @@ build:image:
     expire_in: 1 day
     when: on_success
 
-# ---------- push (main only) ----------
-push:image:
+# ---------- release (main only): push -> migrate -> deploy -> smoke, one job ----------
+# One job instead of three saves two cloud-sdk pulls, two runner starts and two WIF logins (~50 s).
+# Each step still stops the job on failure, so a failed migration never deploys.
+release:staging:
   extends: [.rules_main_only, .gcp_auth]
-  stage: push
-  needs: ["build:image"]
+  stage: deploy
+  needs: ["test:backend", "test:frontend", "build:image"]
+  resource_group: staging
+  variables:
+    GIT_STRATEGY: none # only needs the image artifact
   script:
-    # Copies the exact image built in build:image to Artifact Registry. No rebuild, no Docker daemon.
-    - apt-get update -qq && apt-get install -y -qq --no-install-recommends skopeo
-    - skopeo --version
+    # 1. Push: copy the exact image built in build:image to Artifact Registry. No rebuild, no Docker daemon.
+    - echo "== push"
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends skopeo curl >/dev/null
     # The token goes through stdin, never on a command line.
     - gcloud auth print-access-token | skopeo login -u oauth2accesstoken --password-stdin "$GCP_REGION-docker.pkg.dev"
     - skopeo copy "docker-archive:cpq-image.tar" "docker://$IMAGE_REPO:$IMAGE_TAG"
-    - gcloud artifacts docker images describe "$IMAGE_REPO:$IMAGE_TAG"
-
-# ---------- migrate (main only) ----------
-migrate:staging:
-  extends: [.rules_main_only, .gcp_auth]
-  stage: migrate
-  needs: ["push:image"]
-  resource_group: staging
-  script:
+    - rm -f cpq-image.tar
+    # 2. Migrate: alembic upgrade head in a Cloud Run job on the new image; --wait fails the job if it fails.
+    - echo "== migrate"
     - >
       gcloud run jobs deploy cpq-migrate-staging
       --image "$IMAGE_REPO:$IMAGE_TAG" --region "$GCP_REGION"
@@ -181,16 +258,9 @@ migrate:staging:
       --set-secrets MIGRATION_DATABASE_URL=cpq-staging-migration-database-url:latest
       --set-env-vars CPQ_REQUIRE_DATABASE_URL=1
       --command alembic --args upgrade,head
-      --max-retries 0 --quiet
-    - gcloud run jobs execute cpq-migrate-staging --region "$GCP_REGION" --wait
-
-# ---------- deploy (main only) ----------
-deploy:staging:
-  extends: [.rules_main_only, .gcp_auth]
-  stage: deploy
-  needs: ["migrate:staging"]
-  resource_group: staging
-  script:
+      --max-retries 0 --execute-now --wait --quiet
+    # 3. Deploy the service.
+    - echo "== deploy"
     - >
       gcloud run deploy cpq-staging
       --image "$IMAGE_REPO:$IMAGE_TAG" --region "$GCP_REGION"
@@ -198,16 +268,21 @@ deploy:staging:
       --set-secrets DATABASE_URL=cpq-staging-database-url:latest
       --set-env-vars CPQ_REQUIRE_DATABASE_URL=1
       --max-instances 2 --allow-unauthenticated --quiet
-    - command -v curl >/dev/null || (apt-get update -qq && apt-get install -y -qq curl)
-    # Smoke check: health must report this commit's SHA.
+    # 4. Smoke check: health must report this commit's SHA.
+    - echo "== smoke"
     - curl -fsS --retry 5 --retry-delay 5 "$STAGING_URL/api/health" | grep -q "\"version\":\"$CI_COMMIT_SHORT_SHA\""
 
 # ---------- manual reseed (recovery path) ----------
 staging:reseed:
   extends: [.gcp_auth]
   stage: deploy
-  needs: ["migrate:staging"] # same image as the pipeline; run it from the latest main pipeline only
+  # Same image as the pipeline; run it from the latest main pipeline only. The image tar is not needed.
+  needs:
+    - job: release:staging
+      artifacts: false
   resource_group: staging
+  variables:
+    GIT_STRATEGY: none
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
@@ -222,8 +297,7 @@ staging:reseed:
       --set-secrets DATABASE_URL=cpq-staging-database-url:latest
       --set-env-vars CPQ_REQUIRE_DATABASE_URL=1
       --command python --args=-m,app.seed,--reset
-      --max-retries 0 --quiet
-    - gcloud run jobs execute cpq-seed-staging --region "$GCP_REGION" --wait
+      --max-retries 0 --execute-now --wait --quiet
 
 # ---------- keep-alive (schedule only) ----------
 keepalive:

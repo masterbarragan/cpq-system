@@ -7,9 +7,12 @@
 - **Pipeline:** https://gitlab.com/masterbarragan/cpq-system, file `.gitlab-ci.yml`.
 
 ```
-push to main:  test:backend + test:frontend -> build:image -> push:image -> migrate:staging -> deploy:staging
-                                                                  \-> staging:reseed (manual)
-branch / MR:   test:* -> build:image            schedule: keepalive only
+push to main:  test:backend + test:frontend + build:image (parallel) -> release:staging -> staging:reseed (manual)
+               release:staging = push image -> migrate -> deploy -> smoke check, in one job
+branch / MR:   only the test job whose side changed (backend/ or frontend/);
+               build:image only if Dockerfile, .dockerignore, lockfiles or .gitlab-ci.yml changed
+schedule:      keepalive only
+A new push cancels the older pipeline's test/build jobs (never a running release).
 ```
 
 Secrets (`DATABASE_URL`, `MIGRATION_DATABASE_URL`) live only in Secret Manager. Below, `<...>` marks a value that is never written in this repo.
@@ -139,7 +142,7 @@ HTTP %{http_code}
 Evidence collected at build time (Data API still enabled): HTTP 401 / `42501` for `GET` on `products`, `categories`, `alembic_version`; HTTP 401 for `POST` on `products` and `categories`; no HACK row exists.
 
 ## 3. Deploying
-Merge or push to `main`; every job must be green. Then `GET <staging>/api/health` shows `"version"` = the commit's short SHA. Migrations run in `migrate:staging` (Cloud Run job `cpq-migrate-staging`, `alembic upgrade head`, `--max-retries 0`); `deploy:staging` only runs if it succeeded. Cloud Run revisions can be rolled back by hand if needed.
+Merge or push to `main`; every job must be green. Then `GET <staging>/api/health` shows `"version"` = the commit's short SHA. `release:staging` runs the steps in order and stops at the first failure: push the image, run migrations (Cloud Run job `cpq-migrate-staging`, `alembic upgrade head`, `--max-retries 0`, `--execute-now --wait`), deploy `cpq-staging` only if they succeeded, then the health smoke check. Cloud Run revisions can be rolled back by hand if needed.
 
 **Docs-only changes don't deploy.** A push or merge request that changes nothing under `backend/`, `frontend/`, `Dockerfile`, `.dockerignore` or `.gitlab-ci.yml` creates no pipeline. Examples: `docs/`, `README.md`, `CLAUDE.md`, `.claude/` or `spikes/`. The `workflow: rules` in `.gitlab-ci.yml` do this. Scheduled pipelines (`keepalive`) and manual ones (Build › Pipelines › **Run pipeline** on `main`) always run. Use a manual run when you need the `staging:reseed` button after a docs-only push.
 
@@ -152,7 +155,7 @@ No DB URL, password or project ref in the repo, image, pipeline logs or `/api/he
 ## 6. Seeding and reseeding (the recovery path)
 `migrate` never seeds. Data changes only through the app or through `staging:reseed`.
 - **Documented first-time run:** the first staging data was seeded once from the owner's machine (`cpq-seed-staging`, `python -m app.seed --reset`, log `Seeded (reset=True, empty=False).`). On a brand-new Supabase project, run `staging:reseed` once after the first green deploy.
-- **Later:** GitLab > Build > Pipelines > the latest `main` pipeline > job `staging:reseed` > Run. It deploys `cpq-seed-staging` on that pipeline's image and executes it. It `needs: migrate:staging`, so it only appears runnable after migrate succeeded. **Run reseed from the latest `main` pipeline only** (an older pipeline would deploy an older image). Result: 7 categories, 10 products; running it twice gives the same state. It deletes the catalog data first.
+- **Later:** GitLab > Build > Pipelines > the latest `main` pipeline > job `staging:reseed` > Run. It deploys `cpq-seed-staging` on that pipeline's image and executes it. It `needs: release:staging`, so it only appears runnable after the release (migrate + deploy) succeeded. **Run reseed from the latest `main` pipeline only** (an older pipeline would deploy an older image). Result: 7 categories, 10 products; running it twice gives the same state. It deletes the catalog data first.
 
 ## 7. Keep-alive and the paused-project restore
 - Schedule `staging keep-alive`, `0 6 */5 * *` (timezone `America/Bogota`), target `main`. The `keepalive` job (`curlimages/curl:8.11.1`) calls `$STAGING_URL/api/health`, which runs `SELECT 1` through the pooler. Longest gap about 5 days, below the free tier's roughly 7-day inactivity pause (**unverified**: whether pooler traffic counts as activity, the exact rule, the paused-state response).
