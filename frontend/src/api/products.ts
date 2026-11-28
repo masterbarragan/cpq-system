@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 
 export interface CategoryRef {
   id: number;
@@ -30,10 +30,38 @@ export class ApiError extends Error {
   }
 }
 
-export async function fetchProducts(signal?: AbortSignal): Promise<ProductList> {
+export const SORT_FIELDS = ['sku', 'name', 'category', 'status'] as const;
+export type ProductSort = (typeof SORT_FIELDS)[number];
+export type SortOrder = 'asc' | 'desc';
+export const STATUS_FILTERS = ['all', 'active', 'inactive'] as const;
+export type StatusFilter = (typeof STATUS_FILTERS)[number];
+export const MAX_QUERY_LENGTH = 100;
+
+export interface ProductQuery {
+  q: string;
+  sort: ProductSort;
+  order: SortOrder;
+  status: StatusFilter;
+}
+
+export const DEFAULT_QUERY: ProductQuery = { q: '', sort: 'sku', order: 'asc', status: 'all' };
+
+/** Query string for the API. Defaults are omitted, so the unfiltered request stays `/api/products`. */
+export function productQueryString(query: ProductQuery): string {
+  const params = new URLSearchParams();
+  const q = query.q.trim();
+  if (q !== '') params.set('q', q);
+  if (query.sort !== DEFAULT_QUERY.sort) params.set('sort', query.sort);
+  if (query.order !== DEFAULT_QUERY.order) params.set('order', query.order);
+  if (query.status !== DEFAULT_QUERY.status) params.set('status', query.status);
+  return params.toString();
+}
+
+export async function fetchProducts(query: ProductQuery = DEFAULT_QUERY, signal?: AbortSignal): Promise<ProductList> {
+  const qs = productQueryString(query);
   let res: Response;
   try {
-    res = await fetch('/api/products', { signal, headers: { Accept: 'application/json' } });
+    res = await fetch(qs === '' ? '/api/products' : `/api/products?${qs}`, { signal, headers: { Accept: 'application/json' } });
   } catch {
     throw new ApiError('The API is not reachable.', null);
   }
@@ -45,6 +73,12 @@ export async function fetchProducts(signal?: AbortSignal): Promise<ProductList> 
 
 export const productsKey = ['products'] as const;
 
-export function useProducts() {
-  return useQuery({ queryKey: productsKey, queryFn: ({ signal }) => fetchProducts(signal) });
+/** Server-side search/sort/filter. Previous rows stay on screen while a new query loads. */
+export function useProducts(query: ProductQuery = DEFAULT_QUERY) {
+  const normalized: ProductQuery = { ...query, q: query.q.trim() };
+  return useQuery({
+    queryKey: [...productsKey, normalized],
+    queryFn: ({ signal }) => fetchProducts(normalized, signal),
+    placeholderData: keepPreviousData,
+  });
 }

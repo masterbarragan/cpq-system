@@ -273,7 +273,7 @@ describe('accessibility (AC9, axe)', () => {
     expect(await axe(container, AXE_OPTIONS)).toHaveNoViolations();
   });
 
-  it('the stepper links and both toggles are tab stops, the table is one stop', async () => {
+  it('the stepper links, toggles, search and status group are tab stops, the table is one stop', async () => {
     mockFetchOk();
     const user = userEvent.setup();
     renderApp();
@@ -288,6 +288,10 @@ describe('accessibility (AC9, axe)', () => {
     expect(screen.getByTestId('toggle-theme')).toHaveFocus();
     await user.tab();
     expect(screen.getByTestId('toggle-density')).toHaveFocus();
+    await user.tab();
+    expect(screen.getByTestId('search-input')).toHaveFocus();
+    await user.tab();
+    expect(screen.getByTestId('status-all')).toHaveFocus(); // the chip group is one tab stop (arrows move inside)
     await user.tab();
     expect(screen.getByRole('grid', { name: 'Products' }).contains(document.activeElement)).toBe(true);
     await user.tab();

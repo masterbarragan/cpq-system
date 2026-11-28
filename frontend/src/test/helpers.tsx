@@ -1,5 +1,6 @@
 import { render } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from 'react-router-dom';
+import { useEffect } from 'react';
 import { vi } from 'vitest';
 import type { Product, ProductList } from '../api/products';
 import { App, makeQueryClient } from '../App';
@@ -69,10 +70,52 @@ export function mockOsTheme(initial: 'dark' | 'light') {
   };
 }
 
+/** Current router location and navigate(), for URL assertions (no extra DOM, so axe is unaffected). */
+export const router: { url: string; navigate: NavigateFunction | null } = { url: '', navigate: null };
+
+function RouterProbe() {
+  const loc = useLocation();
+  const navigate = useNavigate();
+  useEffect(() => {
+    router.url = `${loc.pathname}${loc.search}`;
+    router.navigate = navigate;
+  });
+  return null;
+}
+
 export function renderApp(path = '/catalog') {
   return render(
     <MemoryRouter initialEntries={[path]}>
+      <RouterProbe />
       <App client={makeQueryClient()} />
     </MemoryRouter>,
   );
+}
+
+/** Test double of the backend search/sort/filter contract (slice 003). Returns the mock so tests can inspect requested URLs. */
+export function mockProductsApi() {
+  const fn = vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), 'http://localhost');
+    const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+    const sort = url.searchParams.get('sort') ?? 'sku';
+    const order = url.searchParams.get('order') ?? 'asc';
+    const status = url.searchParams.get('status') ?? 'all';
+    const rows = SEED.filter(([sku, name, cat, active]) => {
+      if (status === 'active' && !active) return false;
+      if (status === 'inactive' && active) return false;
+      return q === '' || [sku, name, cat].some((v) => v.toLowerCase().includes(q));
+    });
+    const key = (r: (typeof SEED)[number]): string =>
+      sort === 'name' ? r[1].toLowerCase() : sort === 'category' ? r[2].toLowerCase() : sort === 'status' ? (r[3] ? '0' : '1') : r[0];
+    const dir = order === 'desc' ? -1 : 1;
+    rows.sort((a, b) => (key(a) < key(b) ? -dir : key(a) > key(b) ? dir : a[0] < b[0] ? -1 : 1)); // tie-breaker: sku asc
+    return new Response(JSON.stringify(productList(rows)), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  });
+  vi.stubGlobal('fetch', fn);
+  return fn;
+}
+
+/** Request URLs seen by a fetch mock, e.g. ['/api/products', '/api/products?q=lic']. */
+export function requestedUrls(fn: ReturnType<typeof vi.fn>): string[] {
+  return fn.mock.calls.map((c) => String(c[0]));
 }

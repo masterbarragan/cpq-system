@@ -161,3 +161,55 @@ def test_app_reads_with_rls_on(migrated: str) -> None:
     c = TestClient(create_app())
     assert c.get("/api/health").json()["db"] == "postgresql"
     assert c.get("/api/products").json()["total"] == 10
+
+
+def _pg_client(url: str) -> TestClient:
+    engine = make_engine(url)
+    with Session(engine) as s:
+        seed(s, reset=True)
+        s.execute(
+            text("UPDATE products SET name = :n WHERE sku = 'CAB-CAT6A-50'"),
+            {"n": "100%_Pure\\Cable"},
+        )
+        s.commit()
+    engine.dispose()
+    return TestClient(create_app())
+
+
+def _pg_skus(c: TestClient, **params: str) -> list[str]:
+    r = c.get("/api/products", params=params)
+    assert r.status_code == 200
+    return [p["sku"] for p in r.json()["items"]]
+
+
+def test_search_escaping_literal(migrated: str) -> None:
+    c = _pg_client(migrated)
+    assert _pg_skus(c, q="%") == ["CAB-CAT6A-50"]
+    assert _pg_skus(c, q="_") == ["CAB-CAT6A-50"]
+    assert _pg_skus(c, q="\\") == ["CAB-CAT6A-50"]
+    assert _pg_skus(c, q="u_e") == []
+    assert _pg_skus(c, q="LIC") == ["LIC-VPN-100", "SW-ERP-ENT"]
+    assert _pg_skus(c, q="  srv  ") == ["SRV-EDGE-02", "SRV-R740-01"]
+
+
+def test_case_insensitive_sorts_match_sqlite_order(migrated: str) -> None:
+    c = _pg_client(migrated)
+    name_asc = _pg_skus(c, sort="name", order="asc")
+    # "100%_Pure..." (digit) sorts before letters under binary order.
+    assert name_asc[0] == "CAB-CAT6A-50"
+    assert name_asc[1:] == [
+        "NET-SW48-POE",
+        "SRV-EDGE-02",
+        "SW-ERP-ENT",
+        "STO-NAS-24T",
+        "SVC-INST-DAY",
+        "SUP-PRM-1Y",
+        "SRV-R740-01",
+        "UPS-3KVA-RM",
+        "LIC-VPN-100",
+    ]
+    assert _pg_skus(c, sort="category", order="asc")[0] == "CAB-CAT6A-50"
+    assert _pg_skus(c, sort="category", order="desc")[0] == "STO-NAS-24T"
+    assert _pg_skus(c, sort="status", order="asc")[-2:] == ["SRV-EDGE-02", "UPS-3KVA-RM"]
+    assert _pg_skus(c, sort="sku", order="desc")[0] == "UPS-3KVA-RM"
+    assert _pg_skus(c, status="inactive") == ["SRV-EDGE-02", "UPS-3KVA-RM"]

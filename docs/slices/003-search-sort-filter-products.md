@@ -3,7 +3,8 @@ id: 003
 type: story
 epic: Product catalog
 title: Search, sort and filter the product list
-status: spec-approved
+status: committed
+approved_on: 2026-11-28
 jira: PLAY-53
 jira_epic: PLAY-51
 depends_on: [001, 002]

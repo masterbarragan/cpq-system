@@ -1,6 +1,8 @@
 import * as stylex from '@stylexjs/stylex';
+import { useEffect, useRef } from 'react';
 import { Cell, Column, Row, Table, TableBody, TableHeader } from 'react-aria-components';
-import type { Product } from '../../api/products';
+import type { Product, ProductQuery, ProductSort, SortOrder } from '../../api/products';
+import { Button } from '../../components/Button';
 import { StatusBadge } from '../../components/Badge';
 import { StateBlock } from '../../components/StateBlock';
 import { color, space } from '../../design/tokens.stylex';
@@ -11,36 +13,87 @@ const s = stylex.create({
   arrow: { marginInlineStart: space.s4, color: color.accentText },
 });
 
-/** Read-only product table (style guide 4.3). Order is fixed by the API (SKU ascending); headers are not sortable yet. */
-export function ProductTable({ products }: { products: readonly Product[] }) {
+const SORT_ORDER = { ascending: 'asc', descending: 'desc' } as const;
+const COLUMNS: ReadonlyArray<{ id: ProductSort; label: string; width?: 'wSku' | 'wCat' | 'wStatus'; rowHeader?: boolean }> = [
+  { id: 'sku', label: 'SKU', width: 'wSku', rowHeader: true },
+  { id: 'name', label: 'Name' },
+  { id: 'category', label: 'Category', width: 'wCat' },
+  { id: 'status', label: 'Status', width: 'wStatus' },
+];
+
+interface Props {
+  products: readonly Product[];
+  query: ProductQuery;
+  onSortChange: (sort: ProductSort, order: SortOrder) => void;
+  onClearSearch: () => void;
+  /** True while a new query is loading and the previous rows are still shown. */
+  busy?: boolean;
+}
+
+/** Product table (style guide 4.3). Sorting is requested from the API, rows are never re-ordered here. */
+export function ProductTable({ products, query, onSortChange, onClearSearch, busy = false }: Props) {
+  // RAC's Table does not forward aria-busy to the <table>, so set it on the element directly.
+  const tableRef = useRef<HTMLTableElement>(null);
+  useEffect(() => {
+    tableRef.current?.setAttribute('aria-busy', String(busy));
+  }, [busy]);
+  const hasSearch = query.q.trim() !== '';
+  const hasFilters = hasSearch || query.status !== 'all';
   return (
-    <Table aria-label="Products" data-testid="product-table" {...stylex.props(t.table)}>
+    <Table
+      aria-label="Products"
+      ref={tableRef}
+      data-testid="product-table"
+      sortDescriptor={{ column: query.sort, direction: query.order === 'asc' ? 'ascending' : 'descending' }}
+      onSortChange={(d) => {
+        const sort = COLUMNS.find((c) => c.id === d.column)?.id;
+        if (sort) onSortChange(sort, SORT_ORDER[d.direction]);
+      }}
+      {...stylex.props(t.table)}
+    >
       <TableHeader>
-        <Column id="sku" isRowHeader {...stylex.props(t.th, t.wSku, ui.focusRingInset)}>
-          SKU
-          <span aria-hidden="true" {...stylex.props(s.arrow)}>
-            {'↑'}
-          </span>
-        </Column>
-        <Column id="name" {...stylex.props(t.th, ui.focusRingInset)}>
-          Name
-        </Column>
-        <Column id="category" {...stylex.props(t.th, t.wCat, ui.focusRingInset)}>
-          Category
-        </Column>
-        <Column id="status" {...stylex.props(t.th, t.wStatus, ui.focusRingInset)}>
-          Status
-        </Column>
+        {COLUMNS.map((c) => {
+          const active = query.sort === c.id;
+          return (
+            <Column
+              key={c.id}
+              id={c.id}
+              isRowHeader={c.rowHeader}
+              allowsSorting
+              data-testid={`col-${c.id}`}
+              {...stylex.props(t.th, c.width && t[c.width], t.thSortable, active && t.thActive, ui.focusRingInset)}
+            >
+              {c.label}
+              {active && (
+                <span aria-hidden="true" {...stylex.props(s.arrow)}>
+                  {query.order === 'asc' ? '↑' : '↓'}
+                </span>
+              )}
+            </Column>
+          );
+        })}
       </TableHeader>
       <TableBody
         items={products}
-        renderEmptyState={() => (
-          <StateBlock
-            data-testid="empty-state"
-            title="No products yet"
-            text="Products you add to the catalog will appear here."
-          />
-        )}
+        renderEmptyState={() =>
+          hasFilters ? (
+            <StateBlock
+              data-testid="empty-state"
+              title={hasSearch ? `No products match "${query.q.trim()}"` : 'No products match these filters'}
+              text="Check the spelling or search by SKU, name or category."
+            >
+              <Button variant="secondary" data-testid="clear-search" onPress={onClearSearch}>
+                Clear search
+              </Button>
+            </StateBlock>
+          ) : (
+            <StateBlock
+              data-testid="empty-state"
+              title="No products yet"
+              text="Products you add to the catalog will appear here."
+            />
+          )
+        }
       >
         {(p) => (
           <Row id={p.id} data-testid="product-row" {...stylex.props(rowMarker, t.tr, ui.focusRingInset)}>

@@ -18,6 +18,11 @@ export const t = stylex.create({
     whiteSpace: 'nowrap',
     borderRadius: radius.row,
   },
+  thSortable: {
+    cursor: 'pointer',
+    color: { default: color.textMuted, ':hover': color.text },
+  },
+  thActive: { color: color.accentText },
   tr: { height: density.rowHeight },
   td: {
     height: density.rowHeight,

@@ -87,7 +87,7 @@ def test_empty_catalog(client: TestClient, session: Session) -> None:
 
 def test_unknown_query_params_ignored(client: TestClient, session: Session) -> None:
     seed(session, reset=True)
-    r = client.get("/api/products", params={"q": "zzz", "sort": "name"})
+    r = client.get("/api/products", params={"zzz": "1", "color": "name"})
     assert r.status_code == 200
     assert r.json()["total"] == 10
 
