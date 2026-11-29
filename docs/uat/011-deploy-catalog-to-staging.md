@@ -1,3 +1,5 @@
+> Historical: CI/CD moved to GitHub Actions in slice 012 (`docs/slices/012-move-repo-and-ci-to-github.md`). GitLab links below are kept as the record.
+
 # UAT: Slice 011, deploy the catalog to staging via GitLab CI
 
 **Jira:** [PLAY-64](https://masterbarragan.atlassian.net/browse/PLAY-64) · **Spec:** [docs/slices/011-deploy-catalog-to-staging.md](../slices/011-deploy-catalog-to-staging.md) · **Runbook:** [docs/deploy/staging.md](../deploy/staging.md)

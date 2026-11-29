@@ -1,18 +1,23 @@
-# Staging deployment (slice 011)
+# Staging deployment (slices 011 and 012)
 
-> **Team-only.** The staging URL has **no login** and is **writable by anyone who has it** (human decision). Do not share it outside the team. If the data gets messed up, run `staging:reseed` (section 6): it is the recovery path.
+> **Team-only.** The staging URL has **no login** and is **writable by anyone who has it** (human decision). Do not share it outside the team. If the data gets messed up, run the **staging reseed** workflow (section 6): it is the recovery path.
 
 - **Staging URL:** https://cpq-staging-160000359021.us-east4.run.app (Swagger UI: `/docs`)
 - **Where it runs:** Cloud Run service `cpq-staging` (GCP project `cpq-project-515816`, number `160000359021`, region `us-east4`) with Supabase Postgres in AWS `us-east-2` (Ohio).
-- **Pipeline:** https://gitlab.com/masterbarragan/cpq-system, file `.gitlab-ci.yml`.
+- **Repository and pipeline:** https://github.com/masterbarragan/cpq-system (private), GitHub Actions in `.github/workflows/` (`ci.yml`, `staging-reseed.yml`, `keepalive.yml`). Since slice 012. The old GitLab pipeline (`.gitlab-ci.yml`, https://gitlab.com/masterbarragan/cpq-system) stays as a fallback until slice 013.
 
 ```
-push to main:  test:backend + test:frontend + build:image (parallel) -> release:staging -> staging:reseed (manual)
-               release:staging = push image -> migrate -> deploy -> smoke check, in one job
-branch / MR:   only the test job whose side changed (backend/ or frontend/);
-               build:image only if Dockerfile, .dockerignore, lockfiles or .gitlab-ci.yml changed
-schedule:      keepalive only
-A new push cancels the older pipeline's test/build jobs (never a running release).
+push to main:  changes -> test:backend + test:frontend + build:image (parallel) -> release:staging
+               release:staging = load image artifact -> push -> migrate -> deploy -> smoke check, in one job,
+               then the image artifact is deleted
+branch:        changes, then only the test job whose side changed against main (backend/ or frontend/);
+               build:image (build only) if Dockerfile, .dockerignore, lockfiles or ci.yml changed;
+               release:staging always skipped. Pull request checks = the push run on the head commit.
+docs-only push (nothing under backend/, frontend/, Dockerfile, .dockerignore, ci.yml): no run at all
+manual:        staging reseed (workflow_dispatch, main only)
+schedule:      keepalive (0 11 */5 * *, UTC)
+A newer push cancels the older run's changes/test/build jobs. release:staging and reseed share the
+concurrency group "staging" and are never cancelled.
 ```
 
 Secrets (`DATABASE_URL`, `MIGRATION_DATABASE_URL`) live only in Secret Manager. Below, `<...>` marks a value that is never written in this repo.
@@ -65,13 +70,32 @@ done
 ```
 | Service account | Roles |
 |---|---|
-| `cpq-ci-deployer@cpq-project-515816.iam.gserviceaccount.com` | `artifactregistry.writer` on repo `cpq`; project `run.admin`; `iam.serviceAccountUser` on `cpq-runtime` and `cpq-migrator`; `iam.workloadIdentityUser` for the GitLab principalSet (1.5) |
+| `cpq-ci-deployer@cpq-project-515816.iam.gserviceaccount.com` | `artifactregistry.writer` on repo `cpq`; project `run.admin`; `iam.serviceAccountUser` on `cpq-runtime` and `cpq-migrator`; `iam.workloadIdentityUser` for the GitHub principalSet and the GitLab principalSet (1.5; the GitLab one is retired in 013) |
 | `cpq-runtime@cpq-project-515816.iam.gserviceaccount.com` | `secretmanager.secretAccessor` on `cpq-staging-database-url` only |
 | `cpq-migrator@cpq-project-515816.iam.gserviceaccount.com` | `secretmanager.secretAccessor` on both secrets |
 
 No service account has a user-managed key. Do not create one.
 
-### 1.5 Workload Identity Federation for GitLab (done, commands verified)
+### 1.5 Workload Identity Federation (GitHub since slice 012; GitLab retired in 013)
+The pool is `cpq-gitlab` (a pool cannot be renamed) and holds one provider per CI system.
+
+**GitHub provider `github` (slice 012).** The condition pins the repository name, the numeric repository id (a deleted-and-recreated or transferred repo with the same name cannot deploy) and `refs/heads/main`. Pull requests (`refs/pull/<n>/merge`) and other branches are refused.
+```bash
+P=cpq-project-515816; PN=160000359021; GH=masterbarragan/cpq-system
+RID=$(gh api repos/$GH --jq .id)
+gcloud iam workload-identity-pools providers create-oidc github --display-name="GitHub Actions" \
+  --location=global --workload-identity-pool=cpq-gitlab --project $P \
+  --issuer-uri="https://token.actions.githubusercontent.com" \
+  --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.repository_id=assertion.repository_id,attribute.ref=assertion.ref" \
+  --attribute-condition="assertion.repository == '$GH' && assertion.repository_id == '$RID' && assertion.ref == 'refs/heads/main'"
+gcloud iam service-accounts add-iam-policy-binding cpq-ci-deployer@$P.iam.gserviceaccount.com \
+  --role=roles/iam.workloadIdentityUser --project $P \
+  --member="principalSet://iam.googleapis.com/projects/$PN/locations/global/workloadIdentityPools/cpq-gitlab/attribute.repository/$GH"
+```
+- **Provider resource name:** `projects/160000359021/locations/global/workloadIdentityPools/cpq-gitlab/providers/github` (default audience, no `allowedAudiences`). The `google-github-actions/auth` action takes it as `workload_identity_provider`.
+- Only the jobs `release-staging` (in `ci.yml`) and `reseed` have `permissions: id-token: write`. Free plan: no Environments or branch protection, so the attribute condition is the real lock; the `if: github.ref == 'refs/heads/main'` guards only avoid pointless runs.
+
+**GitLab provider `gitlab` (retired in 013; kept until then as the fallback).**
 ```bash
 P=cpq-project-515816; PN=160000359021; GL=masterbarragan/cpq-system
 gcloud iam workload-identity-pools create cpq-gitlab --location=global --display-name="CPQ GitLab" --project $P
@@ -87,8 +111,21 @@ gcloud iam service-accounts add-iam-policy-binding cpq-ci-deployer@$P.iam.gservi
 - **Token audience (`aud`)** in CI = `https://iam.googleapis.com/projects/160000359021/locations/global/workloadIdentityPools/cpq-gitlab/providers/gitlab`, the default allowed audience; `.gitlab-ci.yml` builds it as `https://iam.googleapis.com/$GCP_WIF_PROVIDER`.
 - A pipeline on any ref other than `main` (or another project) cannot exchange its token: the attribute condition rejects it.
 
-### 1.6 GitLab CI/CD variables (human, Settings > CI/CD > Variables)
-All 6: **Protected** on, **Masked** off, none is a secret. `main` must be a **protected branch** (Settings > Repository > Protected branches), otherwise protected variables are not injected.
+### 1.6 GitHub repository variables (human, Settings > Secrets and variables > Actions > Variables)
+Exactly these 6 repository **variables** (none is a secret; the Secrets tab stays empty). Set with `gh variable set <NAME> --body <value> -R masterbarragan/cpq-system`.
+
+| Variable | Value |
+|---|---|
+| `GCP_PROJECT_ID` | `cpq-project-515816` |
+| `GCP_REGION` | `us-east4` |
+| `GCP_WIF_PROVIDER` | `projects/160000359021/locations/global/workloadIdentityPools/cpq-gitlab/providers/github` |
+| `GCP_CI_SA` | `cpq-ci-deployer@cpq-project-515816.iam.gserviceaccount.com` |
+| `AR_REPO` | `cpq` |
+| `STAGING_URL` | `https://cpq-staging-160000359021.us-east4.run.app` |
+
+Settings > Actions > General: workflow permissions "Read repository contents and packages permissions"; "Allow GitHub Actions to create and approve pull requests" off.
+
+**GitLab CI/CD variables (retired in 013).** All 6: **Protected** on, **Masked** off, none is a secret. `main` must be a **protected branch** (Settings > Repository > Protected branches), otherwise protected variables are not injected.
 
 | Variable | Value |
 |---|---|
@@ -99,7 +136,7 @@ All 6: **Protected** on, **Masked** off, none is a secret. `main` must be a **pr
 | `AR_REPO` | `cpq` |
 | `STAGING_URL` | `https://cpq-staging-160000359021.us-east4.run.app` |
 
-Also create the schedule: Build > Pipeline schedules > New: description `staging keep-alive`, cron `0 6 */5 * *` (timezone `America/Bogota`), target branch `main`, active (section 7).
+GitLab schedule (retired in 013): Build > Pipeline schedules > `staging keep-alive`, cron `0 6 */5 * *` (timezone `America/Bogota`), target `main`, active (section 7).
 
 ### 1.7 First deploy from the owner's machine (done, before the first pipeline)
 The first staging deploy was run by the project owner with the same commands the pipeline uses (image tag `<sha>-local`; `gcloud run jobs deploy/execute` for `cpq-migrate-staging` (`0001 -> 0002`) and `cpq-seed-staging`; `gcloud run deploy cpq-staging`). Docker was not running on that machine, so the image was built with **Cloud Build** from the same `Dockerfile`. That needed these extra grants for the default compute service account `160000359021-compute@developer.gserviceaccount.com`; CI does not use them:
@@ -142,23 +179,36 @@ HTTP %{http_code}
 Evidence collected at build time (Data API still enabled): HTTP 401 / `42501` for `GET` on `products`, `categories`, `alembic_version`; HTTP 401 for `POST` on `products` and `categories`; no HACK row exists.
 
 ## 3. Deploying
-Merge or push to `main`; every job must be green. Then `GET <staging>/api/health` shows `"version"` = the commit's short SHA. `release:staging` runs the steps in order and stops at the first failure: push the image, run migrations (Cloud Run job `cpq-migrate-staging`, `alembic upgrade head`, `--max-retries 0`, `--execute-now --wait`), deploy `cpq-staging` only if they succeeded, then the health smoke check. Cloud Run revisions can be rolled back by hand if needed.
+Push or merge to `main`; every job of workflow **CI** must be green. Then `GET <staging>/api/health` shows `"version"` = the first 8 characters of the commit SHA. `release:staging` runs the steps in order and stops at the first failure: load the image built by `build:image` (workflow artifact, 1-day retention, deleted at the end of the job), push it to Artifact Registry, run migrations (Cloud Run job `cpq-migrate-staging`, `alembic upgrade head`, `--max-retries 0`, `--execute-now --wait`), deploy `cpq-staging` only if they succeeded, then the health smoke check. The log marks each step `== push`, `== migrate`, `== deploy`, `== smoke`. Cloud Run revisions can be rolled back by hand if needed.
 
-**Docs-only changes don't deploy.** A push or merge request that changes nothing under `backend/`, `frontend/`, `Dockerfile`, `.dockerignore` or `.gitlab-ci.yml` creates no pipeline. Examples: `docs/`, `README.md`, `CLAUDE.md`, `.claude/` or `spikes/`. The `workflow: rules` in `.gitlab-ci.yml` do this. Scheduled pipelines (`keepalive`) and manual ones (Build › Pipelines › **Run pipeline** on `main`) always run. Use a manual run when you need the `staging:reseed` button after a docs-only push.
+**Docs-only changes don't deploy.** A push whose changes are all outside `backend/`, `frontend/`, `Dockerfile`, `.dockerignore` and `.github/workflows/ci.yml` creates no `CI` run (the `on.push.paths` filter). Examples: `docs/`, `README.md`, `CLAUDE.md`, `.claude/`, `spikes/`, the other two workflow files. `keepalive` runs on its schedule and manually; reseed is manual. A push that changes `.github/workflows/ci.yml` runs all three test/build jobs.
+
+**Branches:** CI runs on every branch push (not on `pull_request`). The `changes` job compares the branch with `origin/main` (merge base) and only the affected jobs run. A pull request shows the checks of the push run on its head commit. GitHub applies the `paths` filter on a branch's first push to the commits pushed, not to the diff against `main`; `changes` then decides what runs.
+
+**Free-plan limits:** no Environments, no branch protection or required checks. Anyone with write access can push to `main` and that deploys. A red check does not block a merge; the gate is `needs:` inside the run.
+
+
+**Edge cases (slice 012 review):**
+- On a `main` run where a test fails but `build:image` succeeds, `release:staging` is skipped, so the image artifact stays until its 1-day retention ends.
+- A cancelled job is only replaced when the newer run starts the same job. If the newer push doesn't touch that side, the older run's job finishes.
+- `release:staging` and `staging reseed` share the `staging` concurrency group. If a reseed is queued while one release runs and another is pending, the pending release is dropped: re-run that `CI` run (Actions › the run › "Re-run all jobs").
+- Every job has `timeout-minutes` (30; keepalive 5), so a hung `--wait` can't hold the `staging` group for hours.
 
 ## 4. The postgres tests must not be skipped
-`test:backend` sets `CPQ_REQUIRE_PG_TESTS=1` and `CPQ_TEST_POSTGRES_URL` (database `cpq_test`, `postgres:17` service). If the URL is missing, the postgres-marked tests fail with `CPQ_REQUIRE_PG_TESTS=1 but CPQ_TEST_POSTGRES_URL is not set` instead of skipping.
+`test:backend` (job `test-backend`) sets `CPQ_REQUIRE_PG_TESTS=1` and `CPQ_TEST_POSTGRES_URL` (database `cpq_test`, `postgres:17` service container). If the URL is missing, the postgres-marked tests fail with `CPQ_REQUIRE_PG_TESTS=1 but CPQ_TEST_POSTGRES_URL is not set` instead of skipping.
 
 ## 5. Secrets hygiene
 No DB URL, password or project ref in the repo, image, pipeline logs or `/api/health`. To rotate a password: add a new version to both secrets, then redeploy (`:latest` is read when an instance or job starts).
 
 ## 6. Seeding and reseeding (the recovery path)
-`migrate` never seeds. Data changes only through the app or through `staging:reseed`.
-- **Documented first-time run:** the first staging data was seeded once from the owner's machine (`cpq-seed-staging`, `python -m app.seed --reset`, log `Seeded (reset=True, empty=False).`). On a brand-new Supabase project, run `staging:reseed` once after the first green deploy.
-- **Later:** GitLab > Build > Pipelines > the latest `main` pipeline > job `staging:reseed` > Run. It deploys `cpq-seed-staging` on that pipeline's image and executes it. It `needs: release:staging`, so it only appears runnable after the release (migrate + deploy) succeeded. **Run reseed from the latest `main` pipeline only** (an older pipeline would deploy an older image). Result: 7 categories, 10 products; running it twice gives the same state. It deletes the catalog data first.
+`migrate` never seeds. Data changes only through the app or through the **staging reseed** workflow.
+- **Documented first-time run:** the first staging data was seeded once from the owner's machine (`cpq-seed-staging`, `python -m app.seed --reset`, log `Seeded (reset=True, empty=False).`). On a brand-new Supabase project, run the **staging reseed** workflow once after the first green deploy.
+- **Later:** GitHub > Actions > **staging reseed** > Run workflow > branch `main` > Run workflow (`gh workflow run "staging reseed" --ref main -R masterbarragan/cpq-system`). It reads the image **currently deployed** on `cpq-staging`, deploys `cpq-seed-staging` with it and executes it, so it always matches staging. It runs only on `main` and shares the concurrency group `staging` with the release. Result: 7 categories, 10 products; running it twice gives the same state. It deletes the catalog data first.
 
 ## 7. Keep-alive and the paused-project restore
-- Schedule `staging keep-alive`, `0 6 */5 * *` (timezone `America/Bogota`), target `main`. The `keepalive` job (`curlimages/curl:8.11.1`) calls `$STAGING_URL/api/health`, which runs `SELECT 1` through the pooler. Longest gap about 5 days, below the free tier's roughly 7-day inactivity pause (**unverified**: whether pooler traffic counts as activity, the exact rule, the paused-state response).
+- Workflow `keepalive` (`.github/workflows/keepalive.yml`): `schedule: cron: '0 11 */5 * *'` (UTC, = 06:00 America/Bogota, which has no DST) plus `workflow_dispatch`. One job calls `$STAGING_URL/api/health` (`curl -fsS --retry 3 --retry-delay 20`), which runs `SELECT 1` through the pooler. No checkout, no GCP auth. Longest gap about 5 days, below the free tier's roughly 7-day inactivity pause (**unverified**: whether pooler traffic counts as activity, the exact rule, the paused-state response).
+- **GitHub limitations:** cron is UTC only; scheduled runs can start late or be dropped under load; GitHub disables scheduled workflows after 60 days without repository activity (documented for public repos, treated as possible for this private repo; see the slice 012 build notes). **Re-enable:** Actions > keepalive > "Enable workflow". Fallback: the Supabase restore below.
+- The GitLab schedule `staging keep-alive` (`0 6 */5 * *`, America/Bogota) keeps running until slice 013; two keep-alives in parallel are harmless.
 - **If the project is paused:** Supabase Dashboard > the project > **Restore project**, wait a few minutes. `/api/health` returns 200 again with no redeploy (the app uses `NullPool`). While paused, `/api/health` returns 503.
 
 ## 8. Backup and restore (manual)
@@ -170,6 +220,8 @@ pg_restore --no-owner --no-privileges --dbname "$MIGRATION_DATABASE_URL" cpq-<da
 (**Not yet run**; unverified.) Export `MIGRATION_DATABASE_URL` from Secret Manager yourself; do not paste it into chat or files.
 
 ## 9. "Verify during build": status
+Slice 011 items below were verified on the GitLab pipeline (retired in 013). Slice 012 items are in `docs/slices/012-move-repo-and-ci-to-github.md`, section "Build notes".
+
 | Item | Status |
 |---|---|
 | `sts` and `cloudresourcemanager` APIs | **Verified**: enabled, needed for WIF |

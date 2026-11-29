@@ -1,0 +1,304 @@
+# CPQ pipeline (slice 012, ported from the slice 011 GitLab pipeline). See docs/deploy/staging.md.
+#
+# main      : changes -> test:backend + test:frontend + build:image (in parallel) -> release:staging
+#             (push image -> migrate -> deploy -> smoke check, one job). Reseed is a separate workflow.
+# branches  : only the test job whose side changed against main; build:image only if the image recipe changed.
+#             release:staging is always skipped. Pull request checks come from the push run on the head commit.
+# schedule  : none here (see keepalive.yml)
+# docs-only push (nothing under backend/, frontend/, Dockerfile, .dockerignore, this file): no run at all
+#
+# Speed rules (keep them when editing this file):
+#   - Every job pays runner start-up (about 10-25 s). Don't split work that runs in sequence into
+#     separate jobs: release:staging stays ONE job (push -> migrate -> deploy -> smoke).
+#   - Jobs run directly on ubuntu-24.04 (pinned, not ubuntu-latest), no `container:` images.
+#     Docker is native on the runner (no DinD, no skopeo); gcloud is preinstalled.
+#   - uv cache keyed on backend/uv.lock, npm cache keyed on frontend/package-lock.json.
+#   - The image is built once (build:image). release:staging loads that artifact and never rebuilds it.
+#     The artifact uses retention-days 1 and compression-level 1, and release:staging deletes it at the end.
+#   - A newer push cancels the older run's changes/test/build jobs. Staging changes (release:staging)
+#     are never cancelled. main always runs both test suites: it is the deploy gate.
+#
+# Repository variables (Settings > Secrets and variables > Actions > Variables, none secret):
+#   GCP_PROJECT_ID, GCP_REGION, GCP_WIF_PROVIDER, GCP_CI_SA, AR_REPO, STAGING_URL
+# No service-account key exists anywhere: GCP access is Workload Identity Federation (GitHub OIDC).
+# Free plan: no Environments and no branch protection. The lock on GCP is the OIDC attribute condition
+# (this repo id, refs/heads/main), not the `if:` guards below.
+
+name: CI
+
+on:
+  push:
+    branches: ['**']
+    tags-ignore: ['**']
+    # Docs-only pushes create no run. Do not add docs/, *.md, .claude/ or spikes/ here.
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - '.github/workflows/ci.yml'
+
+permissions:
+  contents: read
+
+env:
+  GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+  GCP_REGION: ${{ vars.GCP_REGION }}
+  AR_REPO: ${{ vars.AR_REPO }}
+  STAGING_URL: ${{ vars.STAGING_URL }}
+  IMAGE_REPO: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.AR_REPO }}/cpq
+  UV_VERSION: '0.13.9'
+
+defaults:
+  run:
+    shell: bash # adds pipefail to the default `bash -e`
+
+jobs:
+  # ---------- path detection ----------
+  # `git diff origin/main...HEAD` (merge base) instead of a third-party action: no extra dependency,
+  # the same compare-to-main rule GitLab used. On main every output is true.
+  changes:
+    name: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    concurrency:
+      group: ci-${{ github.ref }}-changes
+      cancel-in-progress: true
+    outputs:
+      backend: ${{ steps.paths.outputs.backend }}
+      frontend: ${{ steps.paths.outputs.frontend }}
+      image: ${{ steps.paths.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the merge base with origin/main needs history
+          persist-credentials: false
+      - name: Detect changed paths
+        id: paths
+        run: |
+          set -eu
+          emit() { echo "backend=$1" >> "$GITHUB_OUTPUT"; echo "frontend=$2" >> "$GITHUB_OUTPUT"; echo "image=$3" >> "$GITHUB_OUTPUT"; }
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            echo "main: everything runs (deploy gate)"
+            emit true true true
+            exit 0
+          fi
+          if ! git rev-parse --verify --quiet origin/main >/dev/null; then
+            echo "origin/main not found: everything runs"
+            emit true true true
+            exit 0
+          fi
+          files="$(git diff --name-only origin/main...HEAD)" || { echo "git diff failed: everything runs"; emit true true true; exit 0; }
+          echo "Changed against main:"
+          echo "$files"
+          backend_re='^(backend/|\.github/workflows/ci\.yml$)'
+          frontend_re='^(frontend/|\.github/workflows/ci\.yml$)'
+          image_re='^(Dockerfile$|\.dockerignore$|backend/pyproject\.toml$|backend/uv\.lock$|backend/\.python-version$|frontend/package\.json$|frontend/package-lock\.json$|\.github/workflows/ci\.yml$)'
+          b=false; f=false; i=false
+          if grep -Eq "$backend_re" <<<"$files"; then b=true; fi
+          if grep -Eq "$frontend_re" <<<"$files"; then f=true; fi
+          if grep -Eq "$image_re" <<<"$files"; then i=true; fi
+          echo "backend=$b frontend=$f image=$i"
+          emit "$b" "$f" "$i"
+
+  # ---------- test ----------
+  test-backend:
+    name: 'test:backend'
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    concurrency:
+      group: ci-${{ github.ref }}-backend
+      cancel-in-progress: true
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: cpq_test # the conftest guard requires "test" in the database name
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only-throwaway # ephemeral service container, not a real secret
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d cpq_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CPQ_TEST_POSTGRES_URL: postgresql://postgres:ci-only-throwaway@localhost:5432/cpq_test
+      CPQ_REQUIRE_PG_TESTS: '1'
+      UV_PYTHON_DOWNLOADS: never
+    defaults:
+      run:
+        shell: bash
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pytest -rs -v
+
+  test-frontend:
+    name: 'test:frontend'
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    concurrency:
+      group: ci-${{ github.ref }}-frontend
+      cancel-in-progress: true
+    env:
+      NPM_CONFIG_UPDATE_NOTIFIER: 'false'
+      NPM_CONFIG_FUND: 'false'
+      NPM_CONFIG_AUDIT: 'false'
+    defaults:
+      run:
+        shell: bash
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --prefer-offline
+      - run: npm run test
+      - run: npm run lint
+      - run: npm run build # tsc --noEmit (typecheck) + vite build, so branches prove the bundle builds
+
+  # ---------- build (once; release re-uses the artifact) ----------
+  build-image:
+    name: 'build:image'
+    needs: changes
+    if: needs.changes.outputs.image == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    concurrency:
+      group: ci-${{ github.ref }}-image
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Short SHA (8 characters, like GitLab's CI_COMMIT_SHORT_SHA)
+        run: echo "SHORT_SHA=${GITHUB_SHA::8}" >> "$GITHUB_ENV"
+      - name: Build image
+        run: docker build --build-arg CPQ_VERSION="$SHORT_SHA" -t "cpq:$SHORT_SHA" .
+      # Only main needs the image afterwards (release:staging); other refs just prove it builds.
+      - name: Save image
+        if: github.ref == 'refs/heads/main'
+        run: docker save -o cpq-image.tar "cpq:$SHORT_SHA"
+      - name: Upload image artifact
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cpq-image-${{ env.SHORT_SHA }}
+          path: cpq-image.tar
+          retention-days: 1
+          compression-level: 1
+          if-no-files-found: error
+
+  # ---------- release (main only): push -> migrate -> deploy -> smoke, one job ----------
+  # One job instead of several saves runner starts and repeated WIF logins. Each step stops the job
+  # on failure (bash -e), so a failed migration never deploys.
+  release-staging:
+    name: 'release:staging'
+    needs: [test-backend, test-frontend, build-image]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # OIDC token for Workload Identity Federation
+      actions: write # only to delete the image artifact at the end
+    concurrency:
+      group: staging # never two jobs changing staging at once
+      cancel-in-progress: false # and a running release is never cancelled
+    env:
+      CLOUDSDK_CORE_PROJECT: ${{ vars.GCP_PROJECT_ID }}
+      CLOUDSDK_CORE_DISABLE_PROMPTS: '1'
+    steps:
+      - name: Short SHA
+        run: echo "SHORT_SHA=${GITHUB_SHA::8}" >> "$GITHUB_ENV"
+      - name: Download image artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cpq-image-${{ env.SHORT_SHA }}
+      - name: Load image
+        run: docker load -i cpq-image.tar
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_CI_SA }}
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker "$GCP_REGION-docker.pkg.dev" --quiet
+      # 1. Push: the exact image built in build:image. No rebuild.
+      - name: Push
+        run: |
+          echo "== push"
+          docker tag "cpq:$SHORT_SHA" "$IMAGE_REPO:$SHORT_SHA"
+          docker push "$IMAGE_REPO:$SHORT_SHA"
+      # 2. Migrate: alembic upgrade head in a Cloud Run job on the new image; --wait fails the step if it fails.
+      - name: Migrate
+        run: |
+          echo "== migrate"
+          gcloud run jobs deploy cpq-migrate-staging \
+            --image "$IMAGE_REPO:$SHORT_SHA" --region "$GCP_REGION" \
+            --service-account "cpq-migrator@$GCP_PROJECT_ID.iam.gserviceaccount.com" \
+            --set-secrets MIGRATION_DATABASE_URL=cpq-staging-migration-database-url:latest \
+            --set-env-vars CPQ_REQUIRE_DATABASE_URL=1 \
+            --command alembic --args upgrade,head \
+            --max-retries 0 --execute-now --wait --quiet
+      # 3. Deploy the service.
+      - name: Deploy
+        run: |
+          echo "== deploy"
+          gcloud run deploy cpq-staging \
+            --image "$IMAGE_REPO:$SHORT_SHA" --region "$GCP_REGION" \
+            --service-account "cpq-runtime@$GCP_PROJECT_ID.iam.gserviceaccount.com" \
+            --set-secrets DATABASE_URL=cpq-staging-database-url:latest \
+            --set-env-vars CPQ_REQUIRE_DATABASE_URL=1 \
+            --max-instances 2 --allow-unauthenticated --quiet
+      # 4. Smoke check: health must report this commit's SHA.
+      - name: Smoke
+        run: |
+          echo "== smoke"
+          body="$(curl -fsS --retry 5 --retry-delay 5 "$STAGING_URL/api/health")"
+          echo "$body"
+          grep -q "\"version\":\"$SHORT_SHA\"" <<<"$body"
+      # 5. Free the artifact storage (runs even if an earlier step failed; the image can be rebuilt).
+      - name: Delete image artifact
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+            --jq ".artifacts[] | select(.name == \"cpq-image-$SHORT_SHA\") | .id")"
+          if [ -n "$id" ]; then
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+            echo "deleted artifact $id"
+          fi

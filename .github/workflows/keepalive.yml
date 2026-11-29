@@ -1,0 +1,26 @@
+# Keeps the Supabase free project from pausing (slice 012; see docs/deploy/staging.md section 7).
+# 11:00 UTC = 06:00 America/Bogota (UTC-5, no DST), every 5th day of the month. GitHub cron is UTC only,
+# and scheduled runs can start late or be dropped under load. No checkout, no GCP auth.
+# If GitHub disables the schedule: Actions > keepalive > "Enable workflow".
+
+name: keepalive
+
+on:
+  schedule:
+    - cron: '0 11 */5 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  keepalive:
+    name: keepalive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      STAGING_URL: ${{ vars.STAGING_URL }}
+    steps:
+      - name: Call /api/health (SELECT 1 through the pooler)
+        shell: bash
+        run: curl -fsS --retry 3 --retry-delay 20 "$STAGING_URL/api/health"

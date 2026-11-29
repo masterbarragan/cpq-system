@@ -8,8 +8,9 @@ A standalone Configure, Price, Quote web app. The MVP covers the **product catal
 
 ## Staging
 
-- **URL:** https://cpq-staging-160000359021.us-east4.run.app (Swagger UI at `/docs`). Deployed from `main` by GitLab CI (`.gitlab-ci.yml`) to Cloud Run, with Supabase Postgres.
-- **Team-only:** there is no login and anyone with the URL can change the data. Do not share it outside the team. `staging:reseed` (manual GitLab job) restores the sample data.
+- **Repository:** https://github.com/masterbarragan/cpq-system (private). GitLab stays as a fallback until slice 013.
+- **URL:** https://cpq-staging-160000359021.us-east4.run.app (Swagger UI at `/docs`). Deployed from `main` by GitHub Actions (`.github/workflows/ci.yml`) to Cloud Run, with Supabase Postgres.
+- **Team-only:** there is no login and anyone with the URL can change the data. Do not share it outside the team. To restore the sample data: Actions › **staging reseed** › Run workflow (branch `main`).
 - Setup, reseed, Data API step, backup and pause handling: [docs/deploy/staging.md](docs/deploy/staging.md).
 
 ## Slices ↔ Jira
@@ -29,10 +30,12 @@ Each slice spec in [`docs/slices/`](docs/slices/) is the source of truth, and it
 | [009](docs/slices/009-spike-cloud-run-supabase.md) | Spike | Can Cloud Run reach Supabase Postgres through both poolers, with the Data API closed to anonymous access? | Online deployment ([PLAY-60](https://masterbarragan.atlassian.net/browse/PLAY-60)) | [PLAY-61](https://masterbarragan.atlassian.net/browse/PLAY-61) | – | committed |
 | [010](docs/slices/010-single-container-and-postgres.md) | Story | Run the whole app from one container, on SQLite or Postgres | Online deployment ([PLAY-60](https://masterbarragan.atlassian.net/browse/PLAY-60)) | [PLAY-63](https://masterbarragan.atlassian.net/browse/PLAY-63) | 001, 002, 009 | committed |
 | [011](docs/slices/011-deploy-catalog-to-staging.md) | Story | Deploy the catalog to staging via GitLab CI | Online deployment ([PLAY-60](https://masterbarragan.atlassian.net/browse/PLAY-60)) | [PLAY-64](https://masterbarragan.atlassian.net/browse/PLAY-64) | 009, 010 | committed |
+| [012](docs/slices/012-move-repo-and-ci-to-github.md) | Story | Move the repo to GitHub and deploy staging with GitHub Actions | Online deployment ([PLAY-60](https://masterbarragan.atlassian.net/browse/PLAY-60)) | [PLAY-68](https://masterbarragan.atlassian.net/browse/PLAY-68) | 011 | committed |
+| [013](docs/slices/013-retire-gitlab.md) | Story | Retire GitLab after the first green GitHub deploy | Online deployment ([PLAY-60](https://masterbarragan.atlassian.net/browse/PLAY-60)) | [PLAY-69](https://masterbarragan.atlassian.net/browse/PLAY-69) | 012 | spec-approved |
 
 **Build order for the catalog:** 002 → 003 → 004 → 007 → 005 → 006 → 008. Categories (007) come before editing (005), so the edit form can hide inactive categories.
 
-**Build order for online deployment:** 009 (done) → 010 → 011. 011 needs this repo pushed to https://gitlab.com/masterbarragan/cpq-system and the one-time GCP setup first.
+**Build order for online deployment:** 009 (done) → 010 → 011 (done, on GitLab) → 012 (move to https://github.com/masterbarragan/cpq-system and GitHub Actions) → 013 (retire GitLab). 012 needs the GitHub repo, the GCP GitHub provider and the repository variables first.
 
 **Not yet specced:** the Price books and Pricing epics. Prices live only in price books; the notes are in [docs/backlog/price-books-notes.md](docs/backlog/price-books-notes.md).
 

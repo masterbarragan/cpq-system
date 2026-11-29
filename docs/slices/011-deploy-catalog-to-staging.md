@@ -10,6 +10,8 @@ jira_epic: PLAY-60
 depends_on: [009, 010]
 ---
 
+> Historical: CI/CD moved to GitHub Actions in slice 012 (`docs/slices/012-move-repo-and-ci-to-github.md`). GitLab links below are kept as the record.
+
 ## User story
 As a **catalog manager (and QA / the team)**, I want every green merge to `main` to deploy the CPQ catalog automatically to a staging URL backed by Supabase Postgres, so that I can review and test the app online without running it on my machine, and recover staging data with one click when it gets messed up.
 
