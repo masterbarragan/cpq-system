@@ -438,3 +438,9 @@ GitLab `main` at the freeze: `ad9df280baf09f9c4efafd64fc1744b2da0b0836`.
 - Still open: first scheduled keepalive (U19, due 2026-12-01 ~11:00 UTC); last GitLab `main` pipeline duration for AC12's comparison.
 - Not run: M1 (deliberately failing commit on `main`), needs the owner's OK. The branch-level failing test (B4) already shows the gate.
 
+**Reseed and keep-alive rows (run by the build session, 2026-11-29)**
+- A12/U16/S18: `staging reseed` from `main` twice (runs 46325592467, 46325665792), both green with the deployed image `f1871ba4`; products API back to the seed (10 items, 2 inactive); 404 case OK; two new seed executions succeeded.
+- U4: staging `/catalog` shows the seeded catalog with slice 003's search and status chips.
+- A13/U18: `keepalive` dispatched (run 46325789879), green; local API health `sqlite`/`dev`.
+- Left for the owner (Supabase SQL Editor): S16, S17, U17.
+
