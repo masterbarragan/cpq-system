@@ -417,3 +417,24 @@ Resolved with `gh api repos/<owner>/<repo>/git/ref/tags/<tag>` (annotated tags d
 
 GitLab `main` at the freeze: `ad9df280baf09f9c4efafd64fc1744b2da0b0836`.
 
+**Phase 2 results (probes run by the build session, 2026-11-29; branches and PR #1 deleted afterwards)**
+
+| Row | Result |
+|---|---|
+| A3/A4 | first `main` run 46324697664 (`f1871ba4`): `changes`, `test:backend` (98 passed, 0 skipped: the postgres tests ran), `test:frontend` (49), `build:image`, `release:staging` all success; 2 min 7 s; `/api/health` `version` `f1871ba4`; artifact deleted (0 left) |
+| A6/U7 | B1 `qa/frontend-only`: only `changes` + `test:frontend`; B2 `qa/image-only`: only `changes` + `build:image`; `release:staging` skipped |
+| A7/U8 | PR #1 checks: `changes`, `test:frontend` pass; the rest skipping |
+| A8/U9 | B3 `qa/docs-only`: no run, 0 check runs |
+| A9/U10 | B6: two older runs cancelled, newest success |
+| AC3 (branch) | B4 `qa/failing-test`: `test:backend` failure (1 failed, 98 passed), release skipped |
+| A10/U13 | B5: `unauthorized_client`, "The given credential is rejected by the attribute condition."; the gcloud step skipped |
+| U14 | reseed dispatched from `qa/frontend-only`: job skipped; no seed execution |
+| S8/S14 | no image tag or revision from any probe; STS refusals aren't logged (data-access logs off) |
+
+**Verify-during-build, now confirmed**
+- `on.push.paths` on a new branch's first push: B3's first push created no run, and B1/B2/B4's first pushes ran only their side.
+- Artifact delete with `actions: write`: works (0 artifacts left on the first run).
+- STS refusal message: as in A10.
+- Still open: first scheduled keepalive (U19, due 2026-12-01 ~11:00 UTC); last GitLab `main` pipeline duration for AC12's comparison.
+- Not run: M1 (deliberately failing commit on `main`), needs the owner's OK. The branch-level failing test (B4) already shows the gate.
+
