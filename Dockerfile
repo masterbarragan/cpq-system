@@ -13,9 +13,9 @@ RUN npm run build
 FROM python:3.12-slim
 COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /usr/local/bin/uv
 
-ARG CPQ_VERSION=dev
-ENV CPQ_VERSION=${CPQ_VERSION} \
-    CPQ_STATIC_DIR=/app/frontend/dist \
+# No CPQ_VERSION here: a build arg declared above a RUN rebuilds that layer whenever its value
+# changes, so every commit would re-create the dependency layers (and ~67 MB in Artifact Registry).
+ENV CPQ_STATIC_DIR=/app/frontend/dist \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     UV_LINK_MODE=copy \

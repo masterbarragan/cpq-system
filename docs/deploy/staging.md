@@ -46,6 +46,16 @@ gcloud artifacts repositories create cpq --repository-format=docker --location=u
 ```
 Images: `us-east4-docker.pkg.dev/cpq-project-515816/cpq/cpq:<short-sha>`.
 
+**Storage stays under the 0.5 GB free tier** (done 2026-11-30, when the repo had reached 505.7 MB):
+- **Cleanup policy** [`artifact-registry-cleanup.json`](artifact-registry-cleanup.json): keep the 3 most recent versions, delete anything older than 7 days. Artifact Registry applies it about once a day. The deployed image is always among the 3 newest, even when the newest push failed to deploy. Re-apply after editing the file:
+  ```bash
+  gcloud artifacts repositories set-cleanup-policies cpq --location us-east4 --project cpq-project-515816 \
+    --policy docs/deploy/artifact-registry-cleanup.json --no-dry-run
+  ```
+- **Layer reuse:** `build:image` uses the GitHub Actions layer cache, and the Dockerfile declares `CPQ_VERSION` only after the dependency layers. Unchanged layers keep their digests, so a deploy adds only the app layers instead of ~67 MB.
+- Check the size: `gcloud artifacts repositories describe cpq --location us-east4 --project cpq-project-515816 | grep "Repository Size"`.
+- Deleting old images means their Cloud Run revisions can no longer be rolled back to. Roll back only to a revision whose image is still listed.
+
 ### 1.4 Service accounts, secrets, roles (done)
 ```bash
 P=cpq-project-515816; R=us-east4

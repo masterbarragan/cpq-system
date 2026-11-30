@@ -14,6 +14,8 @@
 #     Docker is native on the runner (no DinD, no skopeo); gcloud is preinstalled.
 #   - uv cache keyed on backend/uv.lock, npm cache keyed on frontend/package-lock.json.
 #   - The image is built once (build:image). release:staging loads that artifact and never rebuilds it.
+#     build:image uses buildx with the GitHub Actions layer cache (written on main only), so unchanged
+#     layers keep their digests and Artifact Registry stores them once.
 #     The artifact uses retention-days 1 and compression-level 1, and release:staging deletes it at the end.
 #   - A newer push cancels the older run's changes/test/build jobs. Staging changes (release:staging)
 #     are never cancelled. main always runs both test suites: it is the deploy gate.
@@ -205,12 +207,21 @@ jobs:
           persist-credentials: false
       - name: Short SHA (8 characters, like GitLab's CI_COMMIT_SHORT_SHA)
         run: echo "SHORT_SHA=${GITHUB_SHA::8}" >> "$GITHUB_ENV"
-      - name: Build image
-        run: docker build --build-arg CPQ_VERSION="$SHORT_SHA" -t "cpq:$SHORT_SHA" .
+      # Layer cache in the GitHub Actions cache: unchanged layers (base, uv sync, npm ci) keep the same
+      # digests, so Artifact Registry stores them once and each deploy adds only the app layers.
+      # Only main writes the cache; branches read main's cache.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       # Only main needs the image afterwards (release:staging); other refs just prove it builds.
-      - name: Save image
-        if: github.ref == 'refs/heads/main'
-        run: docker save -o cpq-image.tar "cpq:$SHORT_SHA"
+      - name: Build image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          build-args: CPQ_VERSION=${{ env.SHORT_SHA }}
+          tags: cpq:${{ env.SHORT_SHA }}
+          provenance: false # no attestation manifest: keeps the pushed image a plain single manifest
+          cache-from: type=gha,scope=cpq-image
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,scope=cpq-image,mode=max' || '' }}
+          outputs: ${{ github.ref == 'refs/heads/main' && 'type=docker,dest=cpq-image.tar' || 'type=cacheonly' }}
       - name: Upload image artifact
         if: github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
