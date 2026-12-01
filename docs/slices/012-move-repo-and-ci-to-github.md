@@ -120,7 +120,7 @@ Nothing is committed before `/approve`, and the workflows only run once they are
   - afterwards: 7 categories, 10 products (002's ids, SKUs, flags), `categories_id_seq` = `7|t`, `products_id_seq` = `10|t`, no orphans, no duplicates; running it twice gives the same state
   - _Coverage: API A12 · SQL S16, S17 · gcloud S18 · UI U16, U17_
 - **AC11 (keep-alive on GitHub):** Workflow `keepalive` (`.github/workflows/keepalive.yml`):
-  - triggers: `schedule: cron: '0 11 */5 * *'` (UTC; = 06:00 America/Bogota, which is UTC-5 with no DST, on the same days as GitLab's `0 6 */5 * *`) and `workflow_dispatch` (so QA can run it)
+  - triggers: `schedule: cron: '23 11 */5 * *'` (UTC; = 06:23 America/Bogota, which is UTC-5 with no DST, on the same days as GitLab's `0 6 */5 * *`) and `workflow_dispatch` (so QA can run it)
   - one job `keepalive` on `ubuntu-24.04`: `curl -fsS --retry 3 --retry-delay 20 "$STAGING_URL/api/health"`; no checkout, no GCP auth, `permissions: {}` or `contents: read`
   - **Known limitations** (Decision 9): GitHub cron is UTC only; scheduled runs can start late or be dropped under load; GitHub disables scheduled workflows after 60 days without repository activity (GitHub documents this for public repos; it is treated as possible here, **verify during build**). `docs/deploy/staging.md` says how to re-enable it (Actions › keepalive › "Enable workflow") and keeps the Supabase manual restore as the fallback.
   - The GitLab schedule keeps running until 013 (two keep-alives in parallel are harmless).
@@ -158,7 +158,7 @@ Nothing is committed before `/approve`, and the workflows only run once they are
 6. **Attribute condition also pins `repository_id`**, not only the name, so a deleted-and-recreated or transferred repo with the same name can't deploy. The user asked for "this repo on `refs/heads/main`"; this is the stricter form of that.
 7. **Path detection job `changes`:** a light first job that outputs `backend`, `frontend`, `image` (all `true` on `main`). Implementation is either `dorny/paths-filter` (third-party, pinned to a full commit SHA) or a `git diff --name-only origin/main...HEAD` step; the dev picks one and records it. It costs one short job (~10 s), the price of path-scoped tests on branches.
 8. **Reseed uses the currently deployed image**, not "the image of the pipeline you clicked". This removes GitLab's "run reseed from the latest pipeline only" caveat; there is no per-run reseed button on GitHub.
-9. **Keep-alive cron is UTC** (`0 11 */5 * *`). Bogota has no DST, so the days and the 06:00 local time are the same as GitLab's. The longest gap stays about 5 days.
+9. **Keep-alive cron is UTC** (`23 11 */5 * *`; minute 23 since 2026-12-01). Bogota has no DST, so the days are the same as GitLab's (local time 06:23 vs GitLab's 06:00). The longest gap stays about 5 days.
 10. **Image hand-off via a 1-day workflow artifact, deleted after release.** Parity with 011 ("the image from `build`, not a rebuild"). GitHub Free private repos have 500 MB of artifact storage and 2,000 Actions minutes a month; deleting the artifact keeps storage near zero. `release-staging` gets `actions: write` only for that delete.
 11. **All actions pinned to a full commit SHA** with the version as a comment (`actions/checkout`, `actions/setup-python`, `actions/setup-node`, `actions/upload-artifact`, `actions/download-artifact`, `astral-sh/setup-uv`, `google-github-actions/auth`, any path-filter action). `release-staging` holds GCP credentials, so no floating tags. `gcloud` is the one preinstalled on `ubuntu-24.04` (**verify during build**; if missing or too old, add `google-github-actions/setup-gcloud` pinned).
 
@@ -169,7 +169,7 @@ Nothing is committed before `/approve`, and the workflows only run once they are
 |---|---|---|---|
 | `.github/workflows/ci.yml` | `CI` | `push` (branches `**`, `tags-ignore: ['**']`, `paths:` code paths) | `changes`, `test-backend`, `test-frontend`, `build-image`, `release-staging` |
 | `.github/workflows/staging-reseed.yml` | `staging reseed` | `workflow_dispatch` | `reseed` |
-| `.github/workflows/keepalive.yml` | `keepalive` | `schedule` `0 11 */5 * *`, `workflow_dispatch` | `keepalive` |
+| `.github/workflows/keepalive.yml` | `keepalive` | `schedule` `23 11 */5 * *`, `workflow_dispatch` | `keepalive` |
 
 Top level of every file: `permissions: contents: read`. Workflow-level `env` from variables: `GCP_PROJECT_ID`, `GCP_REGION`, `AR_REPO`, `STAGING_URL`, `IMAGE_REPO=${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.AR_REPO }}/cpq`, `UV_VERSION=0.13.9`.
 
@@ -285,7 +285,7 @@ SQL applies only where the DB state is the evidence (S4, S7, S16, S17: Supabase 
 | S16 | AC10 | 2 (reseed ×2) | SQL: `SELECT (SELECT COUNT(*) FROM categories), (SELECT COUNT(*) FROM products), (SELECT COUNT(DISTINCT sku) FROM products), (SELECT COUNT(*) FROM products p LEFT JOIN categories c ON c.id = p.category_id WHERE c.id IS NULL);` | `7 | 10 | 10 | 0` |
 | S17 | AC10 | 2 | SQL: `SELECT 'products', last_value, is_called FROM products_id_seq UNION ALL SELECT 'categories', last_value, is_called FROM categories_id_seq;` and `SELECT sku FROM products WHERE is_active = false ORDER BY sku;` | `products | 10 | true`, `categories | 7 | true`; `SRV-EDGE-02`, `UPS-3KVA-RM` |
 | S18 | AC10 | 2 | gcloud: `gcloud run jobs describe cpq-seed-staging --region us-east4 --project cpq-project-515816 --format='value(spec.template.spec.template.spec.containers[0].image)'`; `gcloud run jobs executions list --job cpq-seed-staging --region us-east4 --project cpq-project-515816 --limit 2 --format='value(name,status.succeededCount)'` | the same image as S5; the two latest executions succeeded |
-| S19 | AC11 | 2 | yaml: `Get-Content .github/workflows/keepalive.yml` | `cron: '0 11 */5 * *'`, `workflow_dispatch`, one job, `curl -fsS --retry 3 --retry-delay 20 "$STAGING_URL/api/health"`, no `id-token`, no `google-github-actions/auth` |
+| S19 | AC11 | 2 | yaml: `Get-Content .github/workflows/keepalive.yml` | `cron: '23 11 */5 * *'`, `workflow_dispatch`, one job, `curl -fsS --retry 3 --retry-delay 20 "$STAGING_URL/api/health"`, no `id-token`, no `google-github-actions/auth` |
 | S20 | AC12 | 2 | yaml: `Select-String -Path .github/workflows/ci.yml -Pattern 'runs-on:|container:|uses:|retention-days|compression-level|docker build|docker push|skopeo|dind'` | every `runs-on: ubuntu-24.04`; no `container:`; every `uses:` pinned to a 40-char SHA with a version comment; `retention-days: 1`, `compression-level: 1`; `docker build` only in `build-image`; no `skopeo`/`dind`; header comment with the AC12 speed rules |
 | S21 | AC13 | 2 | git: `git grep -n -i 'gitlab' -- README.md CLAUDE.md docs/deploy/staging.md`; `Select-Object -First 12` of `docs/slices/011-deploy-catalog-to-staging.md` and `docs/uat/011-deploy-catalog-to-staging.md` | README/CLAUDE.md: GitLab only as "fallback until 013"; staging.md: GitLab only in the blocks marked "retired in 013"; both 011 files start with the AC13 pointer line |
 
@@ -310,7 +310,7 @@ SQL applies only where the DB state is the evidence (S4, S7, S16, S17: Supabase 
 | U16 | AC10 | 2 | Actions › **staging reseed** › Run workflow › branch `main` › Run workflow (twice) | both runs green; log shows the deployed image from S5 and ends with `Seeded (reset=True, empty=False).` (from the job execution) |
 | U17 | AC10 | 2 | Change product 1 in the app (`$S/catalog`, if the edit slice is deployed) or in SQL Editor `UPDATE products SET name = 'X' WHERE id = 1;`, run U16 once, reload `$S/catalog` | row 1 name "Cat6A Patch Cable, 50-pack" again; "10 products" |
 | U18 | AC11 | 2 | Actions › **keepalive** › Run workflow › `main` | green; log shows the A3 JSON |
-| U19 | AC11 | 2 (≤ 5 days later) | Actions › keepalive › list | a run with event "schedule" at about 11:00 UTC (06:00 Bogota) on a day matching `*/5` (1, 6, 11, 16, 21, 26, 31), green. Record its start delay in the build notes |
+| U19 | AC11 | 2 (≤ 5 days later) | Actions › keepalive › list | a run with event "schedule" at about 11:23 UTC (06:23 Bogota) on a day matching `*/5` (1, 6, 11, 16, 21, 26, 31), green. Record its start delay in the build notes |
 | U20 | AC13 | 2 | Open `README.md`, `CLAUDE.md`, `docs/deploy/staging.md`, `docs/slices/011-…md`, `docs/uat/011-…md` on `https://github.com/$GH` | the AC13 content; links to `https://github.com/$GH` work |
 
 ## Automated tests (shipped in this slice)
@@ -341,7 +341,7 @@ None. Resolved by the human at Gate 1 (2026-11-29):
 2. **Epic:** reuse **Online deployment** (PLAY-60).
 3. **Mirror push** (precondition 3): run by the build session at the start of `/build 012`, after checking the GitHub repo is empty.
 4. **Docker layer cache:** not in this slice; decide after A4's measured duration.
-5. **Keep-alive minute:** keep `0 11 */5 * *`.
+5. **Keep-alive minute:** keep `0 11 */5 * *`. Changed to `23 11 */5 * *` on 2026-12-01 after the 11:00 run was dropped.
 6. **OIDC `event_name` condition:** not added.
 7. **Branch pushes without a pull request:** keep running CI (GitLab parity).
 8. **GitHub for Jira app:** optional human step, not an AC.
@@ -410,7 +410,7 @@ Resolved with `gh api repos/<owner>/<repo>/git/ref/tags/<tag>` (annotated tags d
 | S12 | `workloadIdentityUser`: `…/attribute.project_path/masterbarragan/cpq-system` and `…/attribute.repository/masterbarragan/cpq-system` |
 | S13 | 0 user-managed keys on `cpq-ci-deployer`, `cpq-runtime`, `cpq-migrator`; `id-token: write` only in `release-staging` and `reseed`; no `credentials_json` |
 | S15 | no hits |
-| S19 | `cron: '0 11 */5 * *'`, `workflow_dispatch`, curl job, no auth |
+| S19 | `cron: '23 11 */5 * *'`, `workflow_dispatch`, curl job, no auth |
 | S20 | all `ubuntu-24.04`, no `container:`, 7 `uses:` pinned to SHAs (each verified against its release tag), `retention-days: 1`, `compression-level: 1`, speed-rules header |
 | S21 | README/CLAUDE.md mention GitLab only as the fallback until 013; both 011 files carry the pointer line |
 | Local suites | pytest 88 passed / 10 skipped (postgres, no local DB), ruff clean; Vitest 49/49, lint, typecheck clean; actionlint 1.7.12 clean |
@@ -435,7 +435,7 @@ GitLab `main` at the freeze: `ad9df280baf09f9c4efafd64fc1744b2da0b0836`.
 - `on.push.paths` on a new branch's first push: B3's first push created no run, and B1/B2/B4's first pushes ran only their side.
 - Artifact delete with `actions: write`: works (0 artifacts left on the first run).
 - STS refusal message: as in A10.
-- Still open: first scheduled keepalive (U19, due 2026-12-01 ~11:00 UTC); last GitLab `main` pipeline duration for AC12's comparison.
+- Still open: first scheduled keepalive (U19). The 2026-12-01 11:00 UTC run never fired (no scheduled run has ever run in this repo; GitLab's keep-alive ran green at 11:10 UTC that day). Cron moved to `23 11 */5 * *`; next chance 2026-12-06 ~11:23 UTC. If that one is dropped too, 013 keeps GitLab's keep-alive (or another pinger). Also open: last GitLab `main` pipeline duration for AC12's comparison.
 - Not run: M1 (deliberately failing commit on `main`), needs the owner's OK. The branch-level failing test (B4) already shows the gate.
 
 **Reseed and keep-alive rows (run by the build session, 2026-11-29)**

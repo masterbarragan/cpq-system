@@ -15,7 +15,7 @@ branch:        changes, then only the test job whose side changed against main (
                release:staging always skipped. Pull request checks = the push run on the head commit.
 docs-only push (nothing under backend/, frontend/, Dockerfile, .dockerignore, ci.yml): no run at all
 manual:        staging reseed (workflow_dispatch, main only)
-schedule:      keepalive (0 11 */5 * *, UTC)
+schedule:      keepalive (23 11 */5 * *, UTC)
 A newer push cancels the older run's changes/test/build jobs. release:staging and reseed share the
 concurrency group "staging" and are never cancelled.
 ```
@@ -216,7 +216,7 @@ No DB URL, password or project ref in the repo, image, pipeline logs or `/api/he
 - **Later:** GitHub > Actions > **staging reseed** > Run workflow > branch `main` > Run workflow (`gh workflow run "staging reseed" --ref main -R masterbarragan/cpq-system`). It reads the image **currently deployed** on `cpq-staging`, deploys `cpq-seed-staging` with it and executes it, so it always matches staging. It runs only on `main` and shares the concurrency group `staging` with the release. Result: 7 categories, 10 products; running it twice gives the same state. It deletes the catalog data first.
 
 ## 7. Keep-alive and the paused-project restore
-- Workflow `keepalive` (`.github/workflows/keepalive.yml`): `schedule: cron: '0 11 */5 * *'` (UTC, = 06:00 America/Bogota, which has no DST) plus `workflow_dispatch`. One job calls `$STAGING_URL/api/health` (`curl -fsS --retry 3 --retry-delay 20`), which runs `SELECT 1` through the pooler. No checkout, no GCP auth. Longest gap about 5 days, below the free tier's roughly 7-day inactivity pause (**unverified**: whether pooler traffic counts as activity, the exact rule, the paused-state response).
+- Workflow `keepalive` (`.github/workflows/keepalive.yml`): `schedule: cron: '23 11 */5 * *'` (UTC, = 06:23 America/Bogota; minute 23 because the 11:00 run on 2026-12-01 was dropped, which has no DST) plus `workflow_dispatch`. One job calls `$STAGING_URL/api/health` (`curl -fsS --retry 3 --retry-delay 20`), which runs `SELECT 1` through the pooler. No checkout, no GCP auth. Longest gap about 5 days, below the free tier's roughly 7-day inactivity pause (**unverified**: whether pooler traffic counts as activity, the exact rule, the paused-state response).
 - **GitHub limitations:** cron is UTC only; scheduled runs can start late or be dropped under load; GitHub disables scheduled workflows after 60 days without repository activity (documented for public repos, treated as possible for this private repo; see the slice 012 build notes). **Re-enable:** Actions > keepalive > "Enable workflow". Fallback: the Supabase restore below.
 - The GitLab schedule `staging keep-alive` (`0 6 */5 * *`, America/Bogota) keeps running until slice 013; two keep-alives in parallel are harmless.
 - **If the project is paused:** Supabase Dashboard > the project > **Restore project**, wait a few minutes. `/api/health` returns 200 again with no redeploy (the app uses `NullPool`). While paused, `/api/health` returns 503.
