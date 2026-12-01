@@ -1,0 +1,15 @@
+name: Schedule Test
+
+on:
+  schedule:
+    - cron: '30 16 * * *'
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify scheduled execution
+        run: |
+          echo "GitHub schedule is working"
+          date -u
