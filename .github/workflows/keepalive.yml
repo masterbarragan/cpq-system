@@ -1,14 +1,14 @@
 # Keeps the Supabase free project from pausing (slice 012; see docs/deploy/staging.md section 7).
-# 11:23 UTC = 06:23 America/Bogota (UTC-5, no DST), every 5th day of the month. GitHub cron is UTC only,
+# 15:10 UTC = 10:10 America/Bogota (UTC-5, no DST), every day. GitHub cron is UTC only,
 # and scheduled runs can start late or be dropped under load. No checkout, no GCP auth.
-# Minute 23, not 00: the 11:00 run on 2026-12-01 was dropped (GitHub drops top-of-the-hour runs first under load).
+# Daily at 10:10 Bogota since 2026-12-01 (owner's choice): the 11:00 */5 run that day was dropped.
 # If GitHub disables the schedule: Actions > keepalive > "Enable workflow".
 
 name: keepalive
 
 on:
   schedule:
-    - cron: '23 11 */5 * *'
+    - cron: '10 15 * * *'
   workflow_dispatch:
 
 permissions:
