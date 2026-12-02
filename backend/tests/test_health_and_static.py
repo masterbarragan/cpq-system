@@ -82,6 +82,41 @@ def test_asset_served_with_immutable_cache(static_client: TestClient) -> None:
     assert font.headers["cache-control"] == "public, max-age=31536000, immutable"
 
 
+def test_large_js_is_gzipped_and_still_immutable(static_client: TestClient, dist: Path) -> None:
+    body = "console.log('cpq');" * 10_000  # several 64 KB chunks, like the real bundle
+    (dist / "assets" / "index-big.js").write_bytes(body.encode())
+    r = static_client.get("/assets/index-big.js", headers={"Accept-Encoding": "gzip"})
+    assert r.status_code == 200
+    assert r.headers["content-encoding"] == "gzip"
+    assert "accept-encoding" in r.headers["vary"].lower()
+    assert r.headers["cache-control"] == "public, max-age=31536000, immutable"
+    assert r.num_bytes_downloaded < len(body) / 10
+    assert r.text == body
+
+
+def test_js_is_not_gzipped_for_clients_without_gzip(static_client: TestClient, dist: Path) -> None:
+    body = b"x" * 5000
+    (dist / "assets" / "index-big.js").write_bytes(body)
+    r = static_client.get("/assets/index-big.js", headers={"Accept-Encoding": "identity"})
+    assert "content-encoding" not in r.headers
+    assert r.content == body
+
+
+def test_fonts_and_partial_responses_are_not_gzipped(static_client: TestClient, dist: Path) -> None:
+    (dist / "assets" / "big.woff2").write_bytes(b"wOF2" * 2000)
+    (dist / "assets" / "index-big.js").write_bytes(b"x" * 5000)
+    font = static_client.get("/assets/big.woff2", headers={"Accept-Encoding": "gzip"})
+    assert font.status_code == 200
+    assert font.headers["content-type"] == "font/woff2"
+    assert "content-encoding" not in font.headers
+    part = static_client.get(
+        "/assets/index-big.js", headers={"Accept-Encoding": "gzip", "Range": "bytes=0-1999"}
+    )
+    assert part.status_code == 206
+    assert "content-encoding" not in part.headers
+    assert part.content == b"x" * 2000
+
+
 @pytest.mark.parametrize("path", ["/assets/missing-abc123.js", "/favicon.ico", "/x/y/app.css"])
 def test_missing_file_with_extension_is_404(static_client: TestClient, path: str) -> None:
     r = static_client.get(path)

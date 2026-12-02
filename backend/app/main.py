@@ -1,4 +1,5 @@
 import logging
+import mimetypes
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -8,6 +9,7 @@ from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.responses import Response
 from starlette.routing import Match, Route
 from starlette.types import Scope
@@ -18,6 +20,10 @@ from app.db import database_url, get_engine
 logger = logging.getLogger(__name__)
 
 ASSET_CACHE = "public, max-age=31536000, immutable"
+
+# Python 3.12 does not know these types, and GZipMiddleware skips fonts by content type.
+mimetypes.add_type("font/woff2", ".woff2")
+mimetypes.add_type("font/woff", ".woff")
 
 
 def _is_api_path(path: str) -> bool:
@@ -93,6 +99,9 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 def create_app(static_dir: str | Path | None = None) -> FastAPI:
     """Route order: /api router -> FastAPI docs -> /assets static -> catch-all GET fallback."""
     app = FastAPI(title="CPQ API", lifespan=lifespan)
+    # Cloud Run does not compress, and its free tier is 1 GB of outbound data a month. Starlette
+    # leaves fonts and 206 partial responses alone. Level 6: nearly level 9's size for less CPU.
+    app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=6)
     api = APIRouter(prefix="/api")
     api.include_router(_health_router())
     api.include_router(products_router)
