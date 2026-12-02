@@ -376,7 +376,7 @@ Resolved with `gh api repos/<owner>/<repo>/git/ref/tags/<tag>` (annotated tags d
 | Scheduled workflows paused after 60 days | **Partly verified.** GitHub docs state the rule for **public** repositories only ("In a public repository, scheduled workflows are automatically disabled when no repository activity has occurred in 60 days"). For private repos: **unverified**, treated as possible. Pushes to `main` count as activity; `docs/deploy/staging.md` section 7 documents the re-enable path. |
 | Artifact delete with `actions: write` | To record in Phase 2 (first `main` run log of `release:staging`). |
 | STS refusal message (B5) | To record in Phase 2. |
-| First scheduled keepalive start delay | To record in Phase 2. |
+| First scheduled keepalive start delay | About 22 h (inferred): run 46887642462 started 2026-12-02 13:04 UTC, most likely for the 2026-12-01 15:10 slot. GitHub does not show which slot a run belongs to. |
 | Duration of first green `main` run vs last GitLab `main` pipeline | To record in Phase 2. |
 
 **Lint**
@@ -435,7 +435,8 @@ GitLab `main` at the freeze: `ad9df280baf09f9c4efafd64fc1744b2da0b0836`.
 - `on.push.paths` on a new branch's first push: B3's first push created no run, and B1/B2/B4's first pushes ran only their side.
 - Artifact delete with `actions: write`: works (0 artifacts left on the first run).
 - STS refusal message: as in A10.
-- Still open: first scheduled keepalive (U19). The 2026-12-01 11:00 UTC run never fired (no scheduled run has ever run in this repo; GitLab's keep-alive ran green at 11:10 UTC that day). Cron moved to daily `10 15 * * *` (owner); first chance 2026-12-01 15:10 UTC. If that one is dropped too, 013 keeps GitLab's keep-alive (or another pinger). Also open: last GitLab `main` pipeline duration for AC12's comparison.
+- U19 passed (owner, 2026-12-02): first scheduled keepalive run 46887642462, event `schedule`, green, 2026-12-02 13:04 UTC, about 22 h late (inferred). The 2026-12-01 11:00 UTC slot produced no run (GitLab's keep-alive ran green at 11:10 UTC that day), so the owner moved the cron to daily `10 15 * * *`. One late run does not prove reliability: check for a few more scheduled runs before 013 pauses GitLab's keep-alive.
+- Still open: last GitLab `main` pipeline duration for AC12's comparison.
 - Not run: M1 (deliberately failing commit on `main`), needs the owner's OK. The branch-level failing test (B4) already shows the gate.
 
 **Reseed and keep-alive rows (run by the build session, 2026-11-29)**
