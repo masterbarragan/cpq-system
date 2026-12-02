@@ -377,7 +377,7 @@ Resolved with `gh api repos/<owner>/<repo>/git/ref/tags/<tag>` (annotated tags d
 | Artifact delete with `actions: write` | To record in Phase 2 (first `main` run log of `release:staging`). |
 | STS refusal message (B5) | To record in Phase 2. |
 | First scheduled keepalive start delay | About 22 h (inferred): run 46887642462 started 2026-12-02 13:04 UTC, most likely for the 2026-12-01 15:10 slot. GitHub does not show which slot a run belongs to. |
-| Duration of first green `main` run vs last GitLab `main` pipeline | To record in Phase 2. |
+| Duration of first green `main` run vs last GitLab `main` pipeline | GitHub 2 min 7 s (run 46324697664, `f1871ba`) vs GitLab 2 min 39 s (push pipeline 3127174253, `ad9df28`, 2026-11-28): 32 s, about 20 %, faster. Both ran the two test jobs, the image build and the release. Wall clock, start/creation to last update; one run each, on different commits. |
 
 **Lint**
 - `actionlint` 1.7.12 (rhysd/actionlint release binary) on `ci.yml`, `staging-reseed.yml`, `keepalive.yml`: no findings, exit 0. `shellcheck` is not installed on this machine, so actionlint did not lint the `run:` scripts with it.
@@ -436,7 +436,7 @@ GitLab `main` at the freeze: `ad9df280baf09f9c4efafd64fc1744b2da0b0836`.
 - Artifact delete with `actions: write`: works (0 artifacts left on the first run).
 - STS refusal message: as in A10.
 - U19 passed (owner, 2026-12-02): first scheduled keepalive run 46887642462, event `schedule`, green, 2026-12-02 13:04 UTC, about 22 h late (inferred). The 2026-12-01 11:00 UTC slot produced no run (GitLab's keep-alive ran green at 11:10 UTC that day), so the owner moved the cron to daily `10 15 * * *`. One late run does not prove reliability: check for a few more scheduled runs before 013 pauses GitLab's keep-alive.
-- Still open: last GitLab `main` pipeline duration for AC12's comparison.
+- AC12 duration recorded (2026-12-02), see the table above. The second GitHub `main` run (46450113376, `c10b607`, which added the Docker layer cache) took 3 min 43 s: `build:image` went from 39 s to 1 min 52 s and `release:staging` from 1 min 13 s to 1 min 37 s. It was the first run with that cache, so probably a cold cache; compare the next code push.
 - Not run: M1 (deliberately failing commit on `main`), needs the owner's OK. The branch-level failing test (B4) already shows the gate.
 
 **Reseed and keep-alive rows (run by the build session, 2026-11-29)**
