@@ -26,12 +26,13 @@ interface Props {
   query: ProductQuery;
   onSortChange: (sort: ProductSort, order: SortOrder) => void;
   onClearSearch: () => void;
+  onNewProduct: () => void;
   /** True while a new query is loading and the previous rows are still shown. */
   busy?: boolean;
 }
 
 /** Product table (style guide 4.3). Sorting is requested from the API, rows are never re-ordered here. */
-export function ProductTable({ products, query, onSortChange, onClearSearch, busy = false }: Props) {
+export function ProductTable({ products, query, onSortChange, onClearSearch, onNewProduct, busy = false }: Props) {
   // RAC's Table does not forward aria-busy to the <table>, so set it on the element directly.
   const tableRef = useRef<HTMLTableElement>(null);
   useEffect(() => {
@@ -91,7 +92,11 @@ export function ProductTable({ products, query, onSortChange, onClearSearch, bus
               data-testid="empty-state"
               title="No products yet"
               text="Products you add to the catalog will appear here."
-            />
+            >
+              <Button variant="primary" data-testid="empty-new-product" onPress={onNewProduct}>
+                + New product
+              </Button>
+            </StateBlock>
           )
         }
       >

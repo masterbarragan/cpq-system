@@ -1,11 +1,13 @@
 import logging
 import mimetypes
 import os
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
@@ -14,6 +16,7 @@ from starlette.responses import Response
 from starlette.routing import Match, Route
 from starlette.types import Scope
 
+from app.catalog.router import categories_router
 from app.catalog.router import router as products_router
 from app.db import database_url, get_engine
 
@@ -24,6 +27,27 @@ ASSET_CACHE = "public, max-age=31536000, immutable"
 # Python 3.12 does not know these types, and GZipMiddleware skips fonts by content type.
 mimetypes.add_type("font/woff2", ".woff2")
 mimetypes.add_type("font/woff", ".woff")
+
+
+_SURROGATES = re.compile("[\ud800-\udfff]")
+
+
+def _clean(value: object) -> object:
+    """JSON-safe copy: lone surrogates (which UTF-8 can not encode) become U+FFFD."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return _SURROGATES.sub("\ufffd", value if isinstance(value, str) else str(value))
+
+
+async def validation_error_handler(_request: Request, exc: Exception) -> JSONResponse:
+    """422 body with only loc, msg and type: no echoed `input`/`ctx`, which may hold values that
+    JSON can not carry (NaN, lone surrogates)."""
+    assert isinstance(exc, RequestValidationError)
+    detail = [
+        {"loc": [_clean(p) for p in e["loc"]], "msg": _clean(e["msg"]), "type": _clean(e["type"])}
+        for e in exc.errors()
+    ]
+    return JSONResponse(status_code=422, content={"detail": detail})
 
 
 def _is_api_path(path: str) -> bool:
@@ -99,12 +123,14 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 def create_app(static_dir: str | Path | None = None) -> FastAPI:
     """Route order: /api router -> FastAPI docs -> /assets static -> catch-all GET fallback."""
     app = FastAPI(title="CPQ API", lifespan=lifespan)
+    app.add_exception_handler(RequestValidationError, validation_error_handler)
     # Cloud Run does not compress, and its free tier is 1 GB of outbound data a month. Starlette
     # leaves fonts and 206 partial responses alone. Level 6: nearly level 9's size for less CPU.
     app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=6)
     api = APIRouter(prefix="/api")
     api.include_router(_health_router())
     api.include_router(products_router)
+    api.include_router(categories_router)
     app.include_router(api)
     if static_dir:
         _mount_static(app, Path(static_dir))

@@ -179,13 +179,13 @@ describe('density (AC5c)', () => {
 });
 
 describe('empty, loading and error states (AC6, AC7)', () => {
-  it('shows the empty state without a button and a "0 products" sub-label', async () => {
+  it('shows the empty state with its "+ New product" button (slice 004, AC11) and a "0 products" sub-label', async () => {
     mockFetchOk(productList([]));
     renderApp();
     const empty = await screen.findByTestId('empty-state');
     expect(within(empty).getByText('No products yet')).toBeInTheDocument();
     expect(within(empty).getByText('Products you add to the catalog will appear here.')).toBeInTheDocument();
-    expect(within(empty).queryByRole('button')).toBeNull();
+    expect(within(empty).getByRole('button', { name: '+ New product' })).toBeInTheDocument();
     expect(screen.getByTestId('step-catalog')).toHaveTextContent('0 products');
     expect(screen.queryAllByTestId(/^product-row-/)).toHaveLength(0);
   });
@@ -292,6 +292,8 @@ describe('accessibility (AC9, axe)', () => {
     expect(screen.getByTestId('search-input')).toHaveFocus();
     await user.tab();
     expect(screen.getByTestId('status-all')).toHaveFocus(); // the chip group is one tab stop (arrows move inside)
+    await user.tab();
+    expect(screen.getByTestId('new-product')).toHaveFocus(); // slice 004: primary toolbar button after the chips
     await user.tab();
     expect(screen.getByRole('grid', { name: 'Products' }).contains(document.activeElement)).toBe(true);
     await user.tab();

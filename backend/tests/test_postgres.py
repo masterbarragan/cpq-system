@@ -213,3 +213,51 @@ def test_case_insensitive_sorts_match_sqlite_order(migrated: str) -> None:
     assert _pg_skus(c, sort="status", order="asc")[-2:] == ["SRV-EDGE-02", "UPS-3KVA-RM"]
     assert _pg_skus(c, sort="sku", order="desc")[0] == "UPS-3KVA-RM"
     assert _pg_skus(c, status="inactive") == ["SRV-EDGE-02", "UPS-3KVA-RM"]
+
+
+def test_create_product_duplicate_sku_409_and_other_errors(migrated: str) -> None:
+    c = _pg_client(migrated)
+    body = {"sku": "SRV-R750-01", "name": "Rack Server R750", "category_id": 1}
+    r = c.post("/api/products", json=body)
+    assert r.status_code == 201
+    assert r.json()["id"] == 11
+    assert r.headers["location"] == "/api/products/11"
+    for sku in ("SRV-R740-01", "UPS-3KVA-RM", "SRV-R750-01"):  # active, inactive, just created
+        r = c.post("/api/products", json={**body, "sku": sku})
+        assert r.status_code == 409
+        assert r.json() == {
+            "detail": [
+                {"loc": ["body", "sku"], "msg": f"SKU {sku} already exists", "type": "duplicate"}
+            ]
+        }
+    # The connection is usable after the rollback and the next id continues the sequence.
+    r = c.post("/api/products", json={**body, "sku": "SRV-R750-02"})
+    assert r.status_code == 201
+    assert _scalar(migrated, "SELECT COUNT(*) FROM products") == 12
+    bad = c.post("/api/products", json={**body, "sku": "srv-r750-03", "category_id": 99})
+    assert bad.status_code == 422
+    assert c.get("/api/categories").json()["items"][0] == {"id": 6, "name": "Accessories"}
+
+
+def test_sku_constraint_name_is_what_the_service_expects(migrated: str) -> None:
+    from app.catalog.service import PG_SKU_CONSTRAINT
+
+    assert (
+        _scalar(
+            migrated,
+            "SELECT conname FROM pg_constraint WHERE conrelid = 'public.products'::regclass "
+            "AND contype = 'u'",
+        )
+        == PG_SKU_CONSTRAINT
+    )
+
+
+def test_create_product_nul_in_name_is_422_not_500(migrated: str) -> None:
+    c = _pg_client(migrated)
+    c = TestClient(c.app, raise_server_exceptions=False)
+    r = c.post("/api/products", json={"sku": "NUL-TEST-1", "name": "a\u0000b", "category_id": 1})
+    assert r.status_code == 422
+    assert r.json()["detail"][0]["msg"] == "Name contains invalid characters"
+    assert _scalar(migrated, "SELECT COUNT(*) FROM products") == 10
+    ok = c.post("/api/products", json={"sku": "NUL-TEST-2", "name": "Café 🚀", "category_id": 1})
+    assert ok.status_code == 201

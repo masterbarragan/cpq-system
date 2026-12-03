@@ -21,7 +21,10 @@ export function App({ client }: { client?: QueryClient }) {
         <Routes>
           <Route element={<AppShell />}>
             <Route index element={<Navigate to="/catalog" replace />} />
-            <Route path="catalog" element={<CatalogPage />} />
+            <Route path="catalog" element={<CatalogPage />}>
+              {/* Same element for /catalog and /catalog/new: opening the panel never remounts the table. */}
+              <Route path="new" element={null} />
+            </Route>
             <Route
               path="price-books"
               element={<PlaceholderPage testId="price-books-page" title="Price books" sentence="Price books arrive in a later release." />}

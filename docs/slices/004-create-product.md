@@ -3,7 +3,8 @@ id: 004
 type: story
 epic: Product catalog
 title: Create a product
-status: spec-approved
+status: committed
+approved_on: 2026-12-03
 jira: PLAY-54
 jira_epic: PLAY-51
 depends_on: [001, 002]
@@ -21,7 +22,7 @@ As a **catalog manager**, I want to add a new product with its SKU, name, catego
   - `---`, `-ABC`, `ABC-`, `AB--1` (hyphen rules)
   - Accepted: `ABC` (3 chars), `ABCDEFGHIJ-KLMNOPQRS` (20 chars), `SRV-R750-01` (AC1). `SRV-R740-01` also passes the format check: posting it returns `409` (duplicate, AC3), not `422`.
 - **AC3 (SKU unique):** Submitting an existing SKU, active (`SRV-R740-01`) or inactive (`UPS-3KVA-RM`), is rejected with `409` and the message "SKU SRV-R740-01 already exists" (resp. `UPS-3KVA-RM`) on the `sku` field; no row is written.
-- **AC4 (name):** The name is trimmed before validation and storage. Empty or whitespace-only → `422` "Name is required"; 121 characters → `422` "At most 120 characters"; exactly 120 characters → accepted; `"  Edge Router  "` is stored as `"Edge Router"`. Names are not unique (only SKUs are).
+- **AC4 (name):** The name is trimmed before validation and storage. Empty or whitespace-only → `422` "Name is required"; 121 characters → `422` "At most 120 characters"; exactly 120 characters → accepted; `"  Edge Router  "` is stored as `"Edge Router"`. A name that still contains a control character after trimming (Unicode `Cc`, e.g. NUL or a tab) or a lone surrogate (`Cs`) → `422` "Name contains invalid characters" (Decision 6). Names are not unique (only SKUs are).
 - **AC5 (category):** `GET /api/categories` returns the 7 seeded categories sorted by name (`Accessories, Hardware, Networking, Power, Services, Software, Storage`). `category_id` missing → `422` (field required); `category_id: 99` → `422` "Unknown category".
 - **AC6 (active flag):** `is_active` defaults to `true` when omitted. Creating with `is_active: false` stores an inactive product with `deactivated_at` = `created_at`, shown with the "Inactive" badge.
 - **AC7 (strict body):** Unknown fields are rejected with `422` (e.g. `"list_price": "10.00"`: products never carry a price, prices live only in price books; or `"id": 50`).
@@ -68,7 +69,7 @@ Errors (all use the FastAPI `detail[]` shape so the UI has one mapping path; `lo
 // 409
 { "detail": [ { "loc": ["body", "sku"], "msg": "SKU SRV-R740-01 already exists", "type": "duplicate" } ] }
 ```
-Messages are part of the contract (backend and UI use the same texts): "SKU must be 3–20 characters: A–Z, 0–9, hyphens only between groups", "SKU {sku} already exists", "Name is required", "At most 120 characters", "Unknown category". Pydantic's own messages are acceptable for "field required" and "extra fields not permitted".
+Messages are part of the contract (backend and UI use the same texts): "SKU must be 3–20 characters: A–Z, 0–9, hyphens only between groups", "SKU {sku} already exists", "Name is required", "Name contains invalid characters", "At most 120 characters", "Unknown category". Pydantic's own messages are acceptable for "field required" and "extra fields not permitted".
 
 Implementation note for backend-dev: Pydantic v2's default regex engine (Rust `regex`) does not support look-ahead. Implement the rule as a length check (3–20) plus `^[A-Z0-9]+(?:-[A-Z0-9]+)*$` in one validator that emits the single message above, or set `regex_engine="python-re"`. Either way the behaviour must equal the full regex in AC2. The SKU rule is shared with slice 005 (one function).
 
@@ -191,6 +192,7 @@ Run `uv run python -m app.seed --reset` first.
 3. **Categories get their own story slice (007)** in this epic, built right after this slice. This slice keeps working with the 7 seeded categories.
 4. **Accepted default: product names are not unique** (only SKUs are).
 5. **Prices live only in price books (option B):** no price fields on the product; `list_price` stays an unknown field (`422`, AC7).
+6. **Control characters in names are rejected** (added during the build, accepted at UAT on 2026-12-03): PostgreSQL cannot store NUL, so such a name would give a `500` there. Checked after "Name is required" and before the length. (AC4, UAT A26)
 
 ## Open questions
 None.

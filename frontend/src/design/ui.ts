@@ -84,6 +84,14 @@ export const btn = stylex.create({
       ':hover': `linear-gradient(${color.rowHover}, ${color.rowHover})`,
     },
   },
+  disabled: {
+    backgroundColor: color.surfaceDisabled,
+    backgroundImage: 'none',
+    color: color.textMuted,
+    borderColor: color.divider,
+    filter: 'none',
+    cursor: 'default',
+  },
   pressedAccent: {
     borderColor: color.accent,
     color: color.accentText,

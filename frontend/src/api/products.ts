@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 export interface CategoryRef {
   id: number;
@@ -80,5 +80,81 @@ export function useProducts(query: ProductQuery = DEFAULT_QUERY) {
     queryKey: [...productsKey, normalized],
     queryFn: ({ signal }) => fetchProducts(normalized, signal),
     placeholderData: keepPreviousData,
+  });
+}
+
+/** Body of POST /api/products. `sku` is sent as typed (the API never transforms it). */
+export interface ProductCreate {
+  sku: string;
+  name: string;
+  category_id: number;
+  is_active: boolean;
+}
+
+/** One entry of the FastAPI `detail[]` array; `field` is the last element of `loc`. */
+export interface FieldIssue {
+  field: string;
+  message: string;
+}
+
+/** Failed create. `issues` is filled for 409/422 answers that carry the `detail[]` shape. */
+export class ProductCreateError extends ApiError {
+  readonly issues: readonly FieldIssue[];
+  constructor(message: string, status: number | null, issues: readonly FieldIssue[] = []) {
+    super(message, status);
+    this.name = 'ProductCreateError';
+    this.issues = issues;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+/** Reads `{"detail":[{"loc":[...,"field"],"msg":"..."}]}`; anything else yields no issues. */
+export function parseIssues(body: unknown): FieldIssue[] {
+  if (!isRecord(body) || !Array.isArray(body.detail)) return [];
+  const issues: FieldIssue[] = [];
+  for (const entry of body.detail as unknown[]) {
+    if (!isRecord(entry) || typeof entry.msg !== 'string' || !Array.isArray(entry.loc)) continue;
+    const last = (entry.loc as unknown[]).at(-1);
+    issues.push({ field: String(last ?? ''), message: entry.msg });
+  }
+  return issues;
+}
+
+export async function createProduct(body: ProductCreate): Promise<Product> {
+  let res: Response;
+  try {
+    res = await fetch('/api/products', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new ProductCreateError('The API is not reachable.', null);
+  }
+  if (res.ok) return (await res.json()) as Product;
+  let issues: FieldIssue[] = [];
+  if (res.status === 409 || res.status === 422) {
+    try {
+      issues = parseIssues(await res.json());
+    } catch {
+      issues = [];
+    }
+  }
+  throw new ProductCreateError(`The API answered with status ${res.status}.`, res.status, issues);
+}
+
+/** Creates a product, then marks every products query stale so the table, count and stepper refresh. */
+export function useCreateProduct() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: createProduct,
+    // Offline must reach the "not reachable" banner, not pause the mutation and leave Save disabled.
+    networkMode: 'always',
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: productsKey });
+    },
   });
 }

@@ -83,7 +83,9 @@ describe('search (AC1, AC3, AC7)', () => {
     renderApp('/catalog');
     const empty = await screen.findByTestId('empty-state');
     expect(within(empty).getByText('No products yet')).toBeInTheDocument();
-    expect(within(empty).queryByRole('button')).toBeNull();
+    // no-data state offers "+ New product" (slice 004), not "Clear search"
+    expect(within(empty).getByRole('button', { name: '+ New product' })).toBeInTheDocument();
+    expect(within(empty).queryByTestId('clear-search')).toBeNull();
   });
 
   it('uses the singular for one product', async () => {

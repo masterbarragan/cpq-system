@@ -1,12 +1,13 @@
 import * as stylex from '@stylexjs/stylex';
+import type { Ref } from 'react';
 import { Button as RacButton, Input, SearchField, ToggleButtonGroup } from 'react-aria-components';
 import { MAX_QUERY_LENGTH, type StatusFilter } from '../../api/products';
-import { ToggleChip } from '../../components/Button';
+import { Button, ToggleChip } from '../../components/Button';
 import { color, density, font, radius, size, space, type } from '../../design/tokens.stylex';
 import { ui } from '../../design/ui';
 
 const s = stylex.create({
-  bar: { display: 'flex', alignItems: 'center', gap: space.s10, marginInlineStart: 'auto' },
+  bar: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: space.s10, marginInlineStart: 'auto' },
   field: { position: 'relative', display: 'flex', alignItems: 'center', width: size.searchWidth },
   input: {
     boxSizing: 'border-box',
@@ -56,10 +57,13 @@ interface Props {
   onTextClear: () => void;
   status: StatusFilter;
   onStatusChange: (status: StatusFilter) => void;
+  onNewProduct: () => void;
+  /** Focus target when the form panel closes. */
+  newProductRef?: Ref<HTMLButtonElement>;
 }
 
 /** Search + status chips, right of the H1 (style guide 4.3 / 4.5). */
-export function CatalogToolbar({ text, onTextChange, onTextClear, status, onStatusChange }: Props) {
+export function CatalogToolbar({ text, onTextChange, onTextClear, status, onStatusChange, onNewProduct, newProductRef }: Props) {
   return (
     <div data-testid="catalog-toolbar" {...stylex.props(s.bar)}>
       <SearchField
@@ -104,6 +108,9 @@ export function CatalogToolbar({ text, onTextChange, onTextClear, status, onStat
           </ToggleChip>
         ))}
       </ToggleButtonGroup>
+      <Button ref={newProductRef} variant="primary" data-testid="new-product" onPress={onNewProduct}>
+        + New product
+      </Button>
     </div>
   );
 }
