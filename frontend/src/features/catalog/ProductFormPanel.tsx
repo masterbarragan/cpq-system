@@ -1,5 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
-import { useEffect, useRef, useState, type CompositionEvent, type KeyboardEvent, type PointerEvent } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useEffect, useRef, useState, type CompositionEvent } from 'react';
 import {
   Button as RacButton,
   FieldError,
@@ -15,14 +16,21 @@ import {
   Text,
   TextField,
 } from 'react-aria-components';
-import { useCategories } from '../../api/categories';
-import { ProductCreateError, useCreateProduct } from '../../api/products';
+import { categoriesKey, useCategories } from '../../api/categories';
+import { useCreateProduct } from '../../api/products';
+import { SubmitError } from '../../api/request';
 import { Button } from '../../components/Button';
+import { FormPanel } from '../../components/form/FormPanel';
+import { NameField } from '../../components/form/NameField';
+import { Req } from '../../components/form/Req';
+import { f } from '../../components/form/formStyles';
+import { useDeferredBlur } from '../../components/form/useDeferredBlur';
+import { useFailureFocus } from '../../components/form/useFailureFocus';
 import { ui } from '../../design/ui';
 import {
+  NAME_MAX_LENGTH,
   defaultCategoryId,
   errorCount,
-  fieldsNeedFixing,
   firstInvalid,
   mapServerIssues,
   toCreateBody,
@@ -32,17 +40,8 @@ import {
   type FieldName,
   type FormValues,
 } from './productForm';
-import { f } from './productFormStyles';
 
 const FOCUS_RING = ui.focusRing;
-
-function Req({ id }: { id: string }) {
-  return (
-    <span aria-hidden="true" data-testid={`${id}-required`} {...stylex.props(f.required)}>
-      {' *'}
-    </span>
-  );
-}
 
 interface Props {
   /** Cancel, Escape: the page closes the panel and returns focus to "+ New product". */
@@ -53,7 +52,9 @@ interface Props {
 
 /** "New product" side panel (slice 004). One validate(values), one server-error mapping, no price fields. */
 export function ProductFormPanel({ onClose, focusSignal = 0 }: Props) {
-  const categories = useCategories();
+  // Only active categories are offered (slice 007), and always re-read when the panel opens.
+  const categories = useCategories('active', { refetchOnMount: 'always' });
+  const queryClient = useQueryClient();
   const create = useCreateProduct();
 
   const [sku, setSku] = useState('');
@@ -65,13 +66,12 @@ export function ProductFormPanel({ onClose, focusSignal = 0 }: Props) {
   const [formError, setFormError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [focusTick, setFocusTick] = useState(0);
-  // Focus to place once the form is editable again (a disabled Save / Select cannot take it while pending).
-  const [focusAfter, setFocusAfter] = useState<{ target: FieldName | 'restore'; n: number } | null>(null);
-  const handledFocus = useRef(0);
   const pending = create.isPending;
 
   const list = categories.data?.items ?? [];
-  const categoryId = choice !== null && list.some((c) => c.id === choice) ? choice : defaultCategoryId(list);
+  // Hardware (id 1) is only a default while it is active. A choice that is no longer offered (deactivated meanwhile)
+  // leaves the field empty instead of silently picking something else.
+  const categoryId = choice === null ? defaultCategoryId(list) : list.some((c) => c.id === choice) ? choice : null;
   const values: FormValues = { sku, name, categoryId, isActive };
   const catLoading = categories.isPending || (categories.isError && categories.isFetching);
   const catFailed = categories.isError && !categories.isFetching;
@@ -82,12 +82,8 @@ export function ProductFormPanel({ onClose, focusSignal = 0 }: Props) {
   const categoryRef = useRef<HTMLButtonElement>(null);
   const activeRef = useRef<HTMLInputElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
-  const lastFocus = useRef<HTMLElement | null>(null);
   const composing = useRef(false);
   const inFlight = useRef(false);
-  const suppressBlur = useRef(false);
-  const pressing = useRef(false);
-  const pendingBlur = useRef<Set<FieldName>>(new Set());
   const valuesRef = useRef(values);
   useEffect(() => {
     valuesRef.current = values;
@@ -98,28 +94,31 @@ export function ProductFormPanel({ onClose, focusSignal = 0 }: Props) {
     target?.focus();
   }
 
+  const failureFocus = useFailureFocus<FieldName>({ pending, focusField, fallback: saveRef });
+
+  /** Blur adds a client error; it never clears one (a server error stays until its field is edited). */
+  const blurs = useDeferredBlur<FieldName>((fields) => {
+    const found = validate(valuesRef.current);
+    setErrors((prev) => {
+      const next = { ...prev };
+      for (const field of fields) {
+        const message = found[field];
+        if (message !== undefined && next[field] === undefined) next[field] = message;
+      }
+      return next;
+    });
+  });
+
   // Opening the panel (and "+ New product" while it is open) puts the caret in SKU.
   useEffect(() => {
     skuRef.current?.focus();
   }, [focusSignal]);
 
-  // After a failed save, once the form is editable again: first invalid field, else back to where the user was.
-  useEffect(() => {
-    if (focusAfter === null || pending || handledFocus.current === focusAfter.n) return;
-    handledFocus.current = focusAfter.n;
-    if (focusAfter.target === 'restore') {
-      const last = lastFocus.current;
-      const target = last && last.isConnected && !last.hasAttribute('disabled') ? last : saveRef.current;
-      target?.focus();
-    } else focusField(focusAfter.target);
-  }, [focusAfter, pending]);
-
   // After a save: back to SKU for the next entry. The blur of the field that had focus must not raise "required".
   useEffect(() => {
     if (focusTick === 0) return;
-    suppressBlur.current = true;
-    skuRef.current?.focus();
-    suppressBlur.current = false;
+    blurs.withoutBlur(() => skuRef.current?.focus());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusTick]);
 
   /**
@@ -133,6 +132,7 @@ export function ProductFormPanel({ onClose, focusSignal = 0 }: Props) {
     });
   }
 
+  /** A new action starts: the previous success banner goes, and the edited field's server error with it. */
   function startEntry(field?: FieldName) {
     setSaved(null);
     if (field) {
@@ -168,51 +168,12 @@ export function ProductFormPanel({ onClose, focusSignal = 0 }: Props) {
     }
   }
 
-  /** Blur adds a client error; it never clears one (a server error stays until its field is edited). */
-  function applyBlur(fields: Iterable<FieldName>) {
-    const found = validate(valuesRef.current);
-    setErrors((prev) => {
-      const next = { ...prev };
-      for (const field of fields) {
-        const message = found[field];
-        if (message !== undefined && next[field] === undefined) next[field] = message;
-      }
-      return next;
-    });
-  }
-
-  function handleBlur(field: FieldName) {
-    if (suppressBlur.current) return;
-    if (pressing.current) pendingBlur.current.add(field);
-    else applyBlur([field]);
-  }
-
-  // A blur error adds a line and moves everything below it. If that happened between pointer-down and pointer-up on
-  // a button, the click would be lost. So while the pointer is down on anything but a text field, blur errors wait
-  // until the click has finished.
-  function pointerDown(e: PointerEvent<HTMLElement>) {
-    if (e.target instanceof Element && e.target.closest('input, textarea')) return;
-    pressing.current = true;
-    const release = () => {
-      window.removeEventListener('pointerup', release, true);
-      window.removeEventListener('pointercancel', release, true);
-      setTimeout(() => {
-        pressing.current = false;
-        const fields = [...pendingBlur.current];
-        pendingBlur.current.clear();
-        if (fields.length > 0) applyBlur(fields);
-      }, 0);
-    };
-    window.addEventListener('pointerup', release, true);
-    window.addEventListener('pointercancel', release, true);
-  }
-
   function submit() {
     if (inFlight.current || pending) return;
     const found = validate(values);
     const body = toCreateBody(values);
     const first = firstInvalid(found);
-    pendingBlur.current.clear(); // Save validates everything itself; a deferred blur must not fire on a form we reset
+    blurs.clearHeld();
     setSaved(null);
     setFormError(null);
     if (first || body === null) {
@@ -222,10 +183,10 @@ export function ProductFormPanel({ onClose, focusSignal = 0 }: Props) {
       return;
     }
     inFlight.current = true;
-    lastFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    failureFocus.remember();
     create.mutate(body, {
       onSuccess: (product) => {
-        pendingBlur.current.clear();
+        blurs.clearHeld();
         setSku('');
         setName('');
         setChoice(null);
@@ -237,16 +198,18 @@ export function ProductFormPanel({ onClose, focusSignal = 0 }: Props) {
         setFocusTick((n) => n + 1);
       },
       onError: (err) => {
-        const issues = err instanceof ProductCreateError ? err.issues : [];
+        const issues = err instanceof SubmitError ? err.issues : [];
         if (issues.length > 0) {
           const mapped = mapServerIssues(issues);
           setErrors(mapped.fields);
           setAttempted(true);
           setFormError(mapped.unmapped.length > 0 ? mapped.unmapped.join(' ') : null);
-          setFocusAfter((prev) => ({ target: firstInvalid(mapped.fields) ?? 'restore', n: (prev?.n ?? 0) + 1 }));
+          failureFocus.request(firstInvalid(mapped.fields) ?? 'restore');
+          // "Category is inactive" / "Unknown category": the options on screen are stale, read them again.
+          if (mapped.fields.category !== undefined) void queryClient.invalidateQueries({ queryKey: categoriesKey });
         } else {
           setFormError(`Could not create the product. ${err.message}`);
-          setFocusAfter((prev) => ({ target: 'restore', n: (prev?.n ?? 0) + 1 }));
+          failureFocus.request('restore');
         }
       },
       onSettled: () => {
@@ -255,49 +218,20 @@ export function ProductFormPanel({ onClose, focusSignal = 0 }: Props) {
     });
   }
 
-  function keyDown(e: KeyboardEvent<HTMLElement>) {
-    // An open Category popover handles (and stops) its own Escape; only an unhandled Escape closes the panel.
-    if (e.key === 'Escape' && !e.defaultPrevented && !e.nativeEvent.isComposing && !pending) onClose();
-  }
-
   const count = errorCount(errors);
-  const showCount = attempted && count > 0;
 
   return (
-    <section
-      aria-labelledby="product-form-title"
-      data-testid="product-form"
-      onKeyDown={keyDown}
-      onPointerDownCapture={pointerDown}
-      {...stylex.props(ui.panel, f.panel)}
+    <FormPanel
+      testId="product-form"
+      title="New product"
+      saved={saved}
+      errorCount={count}
+      showCount={attempted && count > 0}
+      formError={formError}
+      pending={pending}
+      onClose={onClose}
+      onPointerDownCapture={blurs.pointerDown}
     >
-      <h2 id="product-form-title" data-testid="product-form-title" {...stylex.props(f.title)}>
-        New product
-      </h2>
-      {/* One always-mounted live region announces the message once; the banner inside it is plain markup. */}
-      <div role="status" data-testid="saved-status" {...stylex.props(f.live)}>
-        {saved !== null && (
-          <div data-testid="saved-banner" {...stylex.props(f.banner, f.bannerSaved)}>
-            <p data-testid="saved-banner-text" {...stylex.props(f.bannerLine)}>
-              {saved}
-            </p>
-          </div>
-        )}
-      </div>
-      {(showCount || formError !== null) && (
-        <div role="alert" data-testid="error-banner" {...stylex.props(f.banner, f.bannerError)}>
-          {showCount && (
-            <p data-testid="error-banner-count" {...stylex.props(f.bannerLine)}>
-              {fieldsNeedFixing(count)}
-            </p>
-          )}
-          {formError !== null && (
-            <p data-testid="error-banner-message" {...stylex.props(f.bannerLine)}>
-              {formError}
-            </p>
-          )}
-        </div>
-      )}
       <Form
         validationBehavior="aria"
         data-testid="product-form-body"
@@ -311,7 +245,7 @@ export function ProductFormPanel({ onClose, focusSignal = 0 }: Props) {
           value={sku}
           isReadOnly={pending}
           onChange={changeSku}
-          onBlur={() => handleBlur('sku')}
+          onBlur={() => blurs.handleBlur('sku')}
           isRequired
           isInvalid={errors.sku !== undefined}
           validationBehavior="aria"
@@ -342,37 +276,18 @@ export function ProductFormPanel({ onClose, focusSignal = 0 }: Props) {
           </FieldError>
         </TextField>
 
-        <TextField
+        <NameField
           value={name}
           isReadOnly={pending}
-          onChange={(v: string) => {
+          onChange={(v) => {
             startEntry('name');
             setName(v);
           }}
-          onBlur={() => handleBlur('name')}
-          isRequired
-          isInvalid={errors.name !== undefined}
-          validationBehavior="aria"
-          autoComplete="off"
-          data-testid="field-name"
-          {...stylex.props(f.field)}
-        >
-          <Label data-testid="field-name-label" {...stylex.props(f.label)}>
-            Name
-            <Req id="field-name" />
-          </Label>
-          <Input
-            ref={nameRef}
-            data-testid="field-name-input"
-            {...stylex.props(f.input, errors.name !== undefined && f.invalid, FOCUS_RING)}
-          />
-          <Text slot="description" data-testid="field-name-hint" {...stylex.props(f.hint)}>
-            Up to 120 characters
-          </Text>
-          <FieldError data-testid="field-name-error" {...stylex.props(f.error)}>
-            {errors.name}
-          </FieldError>
-        </TextField>
+          onBlur={() => blurs.handleBlur('name')}
+          error={errors.name}
+          hint={`Up to ${NAME_MAX_LENGTH} characters`}
+          inputRef={nameRef}
+        />
 
         <div data-testid="field-category-group" {...stylex.props(f.field)}>
           <Select
@@ -381,7 +296,7 @@ export function ProductFormPanel({ onClose, focusSignal = 0 }: Props) {
               startEntry('category');
               setChoice(typeof key === 'number' ? key : null);
             }}
-            onBlur={() => handleBlur('category')}
+            onBlur={() => blurs.handleBlur('category')}
             isRequired
             isDisabled={pending}
             isInvalid={errors.category !== undefined}
@@ -500,6 +415,6 @@ export function ProductFormPanel({ onClose, focusSignal = 0 }: Props) {
           </Button>
         </div>
       </Form>
-    </section>
+    </FormPanel>
   );
 }

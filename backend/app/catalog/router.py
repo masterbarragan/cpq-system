@@ -4,11 +4,22 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
 from app.catalog import service
-from app.catalog.rules import UNKNOWN_CATEGORY_MESSAGE, duplicate_sku_message
+from app.catalog.rules import (
+    INACTIVE_CATEGORY_MESSAGE,
+    UNKNOWN_CATEGORY_MESSAGE,
+    category_not_found_message,
+    category_state_message,
+    duplicate_category_message,
+    duplicate_sku_message,
+    product_not_found_message,
+)
 from app.catalog.schemas import (
+    CategoryCreate,
     CategoryList,
-    CategoryRef,
+    CategoryOut,
+    CategoryUpdate,
     ErrorResponse,
+    MessageResponse,
     ProductCreate,
     ProductList,
     ProductOut,
@@ -41,11 +52,22 @@ def list_products(
     return ProductList(items=[ProductOut.model_validate(p) for p in items], total=total)
 
 
-@categories_router.get("", response_model=CategoryList)
-def list_categories(session: SessionDep) -> CategoryList:
-    return CategoryList(
-        items=[CategoryRef.model_validate(c) for c in service.list_categories(session)]
-    )
+@router.get(
+    "/{product_id}",
+    response_model=ProductOut,
+    responses={
+        404: {
+            "model": MessageResponse,
+            "description": "No product with this id.",
+            "content": {"application/json": {"example": {"detail": "Product 999 not found"}}},
+        }
+    },
+)
+def get_product(product_id: int, session: SessionDep) -> ProductOut:
+    try:
+        return ProductOut.model_validate(service.get_product(session, product_id))
+    except service.ProductNotFoundError:
+        raise HTTPException(status_code=404, detail=product_not_found_message(product_id)) from None
 
 
 @router.post(
@@ -72,7 +94,9 @@ def list_categories(session: SessionDep) -> CategoryList:
         },
         422: {
             "model": ErrorResponse,
-            "description": "Validation errors, one item per field (all returned together).",
+            "description": "Validation errors, one item per field (all returned together). "
+            'An unknown category_id gives "Unknown category"; an inactive one gives '
+            '"Category is inactive".',
             "content": {
                 "application/json": {
                     "example": {
@@ -98,6 +122,17 @@ def list_categories(session: SessionDep) -> CategoryList:
 def create_product(payload: ProductCreate, session: SessionDep, response: Response) -> ProductOut:
     try:
         product = service.create_product(session, payload)
+    except service.InactiveCategoryError:
+        raise HTTPException(
+            status_code=422,
+            detail=[
+                {
+                    "loc": ["body", "category_id"],
+                    "msg": INACTIVE_CATEGORY_MESSAGE,
+                    "type": "value_error",
+                }
+            ],
+        ) from None
     except service.UnknownCategoryError:
         raise HTTPException(
             status_code=422,
@@ -122,3 +157,196 @@ def create_product(payload: ProductCreate, session: SessionDep, response: Respon
         ) from None
     response.headers["Location"] = f"/api/products/{product.id}"
     return ProductOut.model_validate(product)
+
+
+def _category_out(row: service.CategoryRow) -> CategoryOut:
+    category, product_count = row
+    return CategoryOut(
+        id=category.id,
+        name=category.name,
+        is_active=category.is_active,
+        product_count=product_count,
+        created_at=category.created_at,
+        updated_at=category.updated_at,
+        deactivated_at=category.deactivated_at,
+    )
+
+
+def _not_found(category_id: int) -> HTTPException:
+    return HTTPException(status_code=404, detail=category_not_found_message(category_id))
+
+
+def _duplicate(exc: service.DuplicateCategoryNameError) -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail=[
+            {
+                "loc": ["body", "name"],
+                "msg": duplicate_category_message(exc.name),
+                "type": "duplicate",
+            }
+        ],
+    )
+
+
+_EXAMPLE_CATEGORY = {
+    "id": 8,
+    "name": "Cabling",
+    "is_active": True,
+    "product_count": 0,
+    "created_at": "2026-11-23T10:00:00Z",
+    "updated_at": "2026-11-23T10:00:00Z",
+    "deactivated_at": None,
+}
+
+_NOT_FOUND = {
+    "model": MessageResponse,
+    "description": "No category with this id.",
+    "content": {"application/json": {"example": {"detail": "Category 99 not found"}}},
+}
+
+_DUPLICATE_NAME = {
+    "model": ErrorResponse,
+    "description": "Another category (active or inactive) has this name, ignoring case. "
+    "The message quotes the stored name.",
+    "content": {
+        "application/json": {
+            "example": {
+                "detail": [
+                    {
+                        "loc": ["body", "name"],
+                        "msg": "Category Hardware already exists",
+                        "type": "duplicate",
+                    }
+                ]
+            }
+        }
+    },
+}
+
+_INVALID_NAME = {
+    "model": ErrorResponse,
+    "description": 'Invalid name: "Name is required", "Name contains invalid characters" '
+    'or "At most 60 characters".',
+    "content": {
+        "application/json": {
+            "example": {
+                "detail": [
+                    {"loc": ["body", "name"], "msg": "Name is required", "type": "value_error"}
+                ]
+            }
+        }
+    },
+}
+
+
+def _wrong_state(example: str) -> dict:
+    return {
+        "model": MessageResponse,
+        "description": "The category is already in the requested state; nothing is written.",
+        "content": {"application/json": {"example": {"detail": example}}},
+    }
+
+
+@categories_router.get(
+    "",
+    response_model=CategoryList,
+    responses={
+        200: {
+            "content": {"application/json": {"example": {"items": [_EXAMPLE_CATEGORY], "total": 1}}}
+        }
+    },
+)
+def list_categories(
+    session: SessionDep,
+    status: Annotated[
+        StatusFilter, Query(description="Filter by state; default all.")
+    ] = StatusFilter.all,
+) -> CategoryList:
+    rows = service.list_categories(session, status)
+    return CategoryList(items=[_category_out(r) for r in rows], total=len(rows))
+
+
+@categories_router.get(
+    "/{category_id}",
+    response_model=CategoryOut,
+    responses={404: _NOT_FOUND},
+)
+def get_category(category_id: int, session: SessionDep) -> CategoryOut:
+    try:
+        return _category_out(service.get_category(session, category_id))
+    except service.CategoryNotFoundError:
+        raise _not_found(category_id) from None
+
+
+@categories_router.post(
+    "",
+    response_model=CategoryOut,
+    status_code=201,
+    responses={
+        201: {"content": {"application/json": {"example": _EXAMPLE_CATEGORY}}},
+        409: _DUPLICATE_NAME,
+        422: _INVALID_NAME,
+    },
+)
+def create_category(
+    payload: CategoryCreate, session: SessionDep, response: Response
+) -> CategoryOut:
+    try:
+        row = service.create_category(session, payload)
+    except service.DuplicateCategoryNameError as exc:
+        raise _duplicate(exc) from None
+    response.headers["Location"] = f"/api/categories/{row[0].id}"
+    return _category_out(row)
+
+
+@categories_router.patch(
+    "/{category_id}",
+    response_model=CategoryOut,
+    responses={404: _NOT_FOUND, 409: _DUPLICATE_NAME, 422: _INVALID_NAME},
+)
+def rename_category(category_id: int, payload: CategoryUpdate, session: SessionDep) -> CategoryOut:
+    """Rename. The exact current name is a no-op (200, nothing written); the same name in another
+    case is allowed."""
+    try:
+        return _category_out(service.rename_category(session, category_id, payload))
+    except service.CategoryNotFoundError:
+        raise _not_found(category_id) from None
+    except service.DuplicateCategoryNameError as exc:
+        raise _duplicate(exc) from None
+
+
+def _set_active(session: Session, category_id: int, active: bool) -> CategoryOut:
+    try:
+        return _category_out(service.set_category_active(session, category_id, active))
+    except service.CategoryNotFoundError:
+        raise _not_found(category_id) from None
+    except service.CategoryStateError as exc:
+        raise HTTPException(
+            status_code=409, detail=category_state_message(exc.name, exc.state)
+        ) from None
+
+
+@categories_router.post(
+    "/{category_id}/deactivate",
+    response_model=CategoryOut,
+    responses={
+        404: _NOT_FOUND,
+        409: _wrong_state("Category Accessories is already inactive"),
+    },
+)
+def deactivate_category(category_id: int, session: SessionDep) -> CategoryOut:
+    """Soft delete: products keep the category, new products can not use it."""
+    return _set_active(session, category_id, False)
+
+
+@categories_router.post(
+    "/{category_id}/reactivate",
+    response_model=CategoryOut,
+    responses={
+        404: _NOT_FOUND,
+        409: _wrong_state("Category Compute Hardware is already active"),
+    },
+)
+def reactivate_category(category_id: int, session: SessionDep) -> CategoryOut:
+    return _set_active(session, category_id, True)

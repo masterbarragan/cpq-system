@@ -99,8 +99,49 @@ def test_sku_unique_and_fk_enforced(session: Session) -> None:
     session.rollback()
 
 
-def test_migrations_reach_head_0002_on_sqlite(session: Session) -> None:
-    """The RLS revision is a no-op on SQLite: same head, same three tables."""
-    assert session.scalar(text("SELECT version_num FROM alembic_version")) == "0002"
+def test_migrations_reach_head_0003_on_sqlite(session: Session) -> None:
+    """Head is 0003 (category status); the RLS revision is a no-op on SQLite."""
+    assert session.scalar(text("SELECT version_num FROM alembic_version")) == "0003"
     tables = session.scalars(text("SELECT name FROM sqlite_master WHERE type='table'")).all()
     assert sorted(tables) == ["alembic_version", "categories", "products"]
+
+
+def test_seed_categories_active_and_updated_at_equals_created_at(session: Session) -> None:
+    seed(session, reset=True)
+    rows = session.execute(
+        text(
+            "SELECT id, is_active, deactivated_at IS NULL, updated_at = created_at "
+            "FROM categories ORDER BY id"
+        )
+    ).all()
+    assert [tuple(r) for r in rows] == [(i, 1, 1, 1) for i in range(1, 8)]
+
+
+def test_seed_reset_removes_extra_categories_and_next_ids(session: Session) -> None:
+    seed(session, reset=True)
+    now = utcnow()
+    session.add(Category(name="Cabling", created_at=now, updated_at=now))
+    session.commit()
+    session.execute(text("UPDATE categories SET is_active = 0, deactivated_at = updated_at"))
+    session.commit()
+    seed(session, reset=True)
+    rows = session.execute(text("SELECT id, name, is_active FROM categories ORDER BY id")).all()
+    assert [tuple(r) for r in rows] == [(i, n, 1) for i, n in CATEGORY_ROWS]
+    cat = Category(name="Next", created_at=now, updated_at=now)
+    session.add(cat)
+    session.flush()
+    assert cat.id == 8
+    prod = Product(sku="NEXT-1", name="x", category_id=1, created_at=now, updated_at=now)
+    session.add(prod)
+    session.flush()
+    assert prod.id == 11
+    session.rollback()
+
+
+def test_seed_without_reset_keeps_existing_category_state(session: Session) -> None:
+    seed(session, reset=True)
+    session.execute(text("UPDATE categories SET is_active = 0 WHERE id = 6"))
+    session.commit()
+    seed(session)
+    assert session.scalar(text("SELECT is_active FROM categories WHERE id = 6")) == 0
+    assert counts(session) == (7, 10, 10)

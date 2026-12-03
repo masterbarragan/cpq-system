@@ -48,7 +48,7 @@ def test_drift_without_ignore_list(migrated: str) -> None:
 
 
 def test_head_and_functional_index(migrated: str) -> None:
-    assert _scalar(migrated, "SELECT version_num FROM alembic_version") == "0002"
+    assert _scalar(migrated, "SELECT version_num FROM alembic_version") == "0003"
     assert _scalar(
         migrated,
         "SELECT indexdef FROM pg_indexes WHERE schemaname='public' "
@@ -236,7 +236,8 @@ def test_create_product_duplicate_sku_409_and_other_errors(migrated: str) -> Non
     assert _scalar(migrated, "SELECT COUNT(*) FROM products") == 12
     bad = c.post("/api/products", json={**body, "sku": "srv-r750-03", "category_id": 99})
     assert bad.status_code == 422
-    assert c.get("/api/categories").json()["items"][0] == {"id": 6, "name": "Accessories"}
+    first = c.get("/api/categories").json()["items"][0]
+    assert (first["id"], first["name"]) == (6, "Accessories")
 
 
 def test_sku_constraint_name_is_what_the_service_expects(migrated: str) -> None:
@@ -261,3 +262,108 @@ def test_create_product_nul_in_name_is_422_not_500(migrated: str) -> None:
     assert _scalar(migrated, "SELECT COUNT(*) FROM products") == 10
     ok = c.post("/api/products", json={"sku": "NUL-TEST-2", "name": "Café 🚀", "category_id": 1})
     assert ok.status_code == 201
+
+
+def test_categories_order_matches_sqlite_and_count_in_one_query(migrated: str) -> None:
+    c = _pg_client(migrated)
+    for name in ("_under", "Zeta", "alpha", "Äpfel", "10 items"):
+        assert c.post("/api/categories", json={"name": name}).status_code == 201
+    names = [x["name"] for x in c.get("/api/categories").json()["items"]]
+    # binary order on lower(name): digits, "_" (0x5F), a-z, then non-ASCII (same as SQLite)
+    assert names == [
+        "10 items",
+        "_under",
+        "Accessories",
+        "alpha",
+        "Hardware",
+        "Networking",
+        "Power",
+        "Services",
+        "Software",
+        "Storage",
+        "Zeta",
+        "Äpfel",
+    ]
+    items = c.get("/api/categories").json()["items"]
+    assert [x["product_count"] for x in items][:3] == [0, 0, 1]
+    # tie on lower(name) is impossible (unique), the order is therefore total
+    assert c.get("/api/categories?status=inactive").json() == {"items": [], "total": 0}
+
+
+def test_duplicate_category_name_409_on_postgres(migrated: str) -> None:
+    c = _pg_client(migrated)
+    r = c.post("/api/categories", json={"name": "hardware"})
+    assert r.status_code == 409
+    assert r.json() == {
+        "detail": [
+            {
+                "loc": ["body", "name"],
+                "msg": "Category Hardware already exists",
+                "type": "duplicate",
+            }
+        ]
+    }
+    # the connection and the id sequence are fine after the rejected insert
+    r = c.post("/api/categories", json={"name": "Cabling"})
+    assert (r.status_code, r.json()["id"]) == (201, 8)
+    r = c.patch("/api/categories/8", json={"name": "SOFTWARE"})
+    assert (
+        r.status_code == 409 and r.json()["detail"][0]["msg"] == "Category Software already exists"
+    )
+    assert c.patch("/api/categories/8", json={"name": "CABLING"}).status_code == 200
+    # inactive names stay taken
+    assert c.post("/api/categories/6/deactivate").status_code == 200
+    assert c.post("/api/categories", json={"name": "accessories"}).status_code == 409
+    # Unicode: Python-side lookup gives the same answer as on SQLite
+    assert c.post("/api/categories", json={"name": "Élan"}).status_code == 201
+    r = c.post("/api/categories", json={"name": "élan"})
+    assert (r.status_code, r.json()["detail"][0]["msg"]) == (409, "Category Élan already exists")
+    assert _scalar(migrated, "SELECT COUNT(*) FROM categories") == 9
+
+
+def test_category_index_violation_translated_when_lookup_misses(
+    migrated: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.catalog import service
+
+    c = _pg_client(migrated)
+    monkeypatch.setattr(service, "_find_category_by_name", lambda *a, **k: None)
+    r = c.post("/api/categories", json={"name": "HARDWARE"})
+    assert r.status_code == 409
+    # the stored name is looked up again after the rollback (SQL lower() fallback)
+    assert r.json()["detail"][0]["msg"] == "Category Hardware already exists"
+    r = c.patch("/api/categories/2", json={"name": "hardware"})
+    assert (r.status_code, r.json()["detail"][0]["msg"]) == (
+        409,
+        "Category Hardware already exists",
+    )
+    assert _scalar(migrated, "SELECT COUNT(*) FROM categories") == 7
+
+
+def test_seed_reset_restores_seven_active_categories_and_next_ids(migrated: str) -> None:
+    c = _pg_client(migrated)
+    assert c.post("/api/categories", json={"name": "Temp"}).json()["id"] == 8
+    c.post("/api/categories/1/deactivate")
+    engine = make_engine(migrated)
+    try:
+        with Session(engine) as s:
+            seed(s, reset=True)
+            rows = s.execute(
+                text(
+                    "SELECT id, is_active, deactivated_at IS NULL, updated_at = created_at "
+                    "FROM categories ORDER BY id"
+                )
+            ).all()
+            assert [tuple(r) for r in rows] == [(i, True, True, True) for i in range(1, 8)]
+            nxt = Category(name="Next", created_at=utcnow(), updated_at=utcnow())
+            s.add(nxt)
+            s.flush()
+            assert nxt.id == 8
+            now = utcnow()
+            prod = Product(sku="QA-TMP-2", name="t", category_id=1, created_at=now, updated_at=now)
+            s.add(prod)
+            s.flush()
+            assert prod.id == 11
+            s.rollback()
+    finally:
+        engine.dispose()

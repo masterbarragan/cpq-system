@@ -32,17 +32,18 @@ def _errors(r) -> list[tuple[list, str, str]]:
 def test_a1_categories(seeded: TestClient) -> None:
     r = seeded.get("/api/categories")
     assert r.status_code == 200
-    assert r.json() == {
-        "items": [
-            {"id": 6, "name": "Accessories"},
-            {"id": 1, "name": "Hardware"},
-            {"id": 3, "name": "Networking"},
-            {"id": 7, "name": "Power"},
-            {"id": 5, "name": "Services"},
-            {"id": 2, "name": "Software"},
-            {"id": 4, "name": "Storage"},
-        ]
-    }
+    body = r.json()
+    assert body["total"] == 7
+    # 004's id and name are unchanged; slice 007 adds the other fields (see test_categories_api).
+    assert [(c["id"], c["name"]) for c in body["items"]] == [
+        (6, "Accessories"),
+        (1, "Hardware"),
+        (3, "Networking"),
+        (7, "Power"),
+        (5, "Services"),
+        (2, "Software"),
+        (4, "Storage"),
+    ]
 
 
 def test_a2_a3_s1_create(seeded: TestClient, session: Session) -> None:

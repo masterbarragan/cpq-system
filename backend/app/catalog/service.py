@@ -1,11 +1,11 @@
 from enum import StrEnum
 
-from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy import ColumnElement, Select, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.catalog.models import Category, Product, utcnow
-from app.catalog.schemas import ProductCreate
+from app.catalog.schemas import CategoryCreate, CategoryUpdate, ProductCreate
 
 LIKE_ESCAPE = "\\"
 
@@ -93,7 +93,10 @@ def list_products(
 
 
 PG_SKU_CONSTRAINT = "products_sku_key"
+CATEGORY_NAME_INDEX = "ux_categories_name_ci"
 MAX_INT4 = 2**31 - 1
+
+CategoryRow = tuple[Category, int]
 
 
 class DuplicateSkuError(Exception):
@@ -106,13 +109,170 @@ class UnknownCategoryError(Exception):
     pass
 
 
-def list_categories(session: Session) -> list[Category]:
-    """All categories by name (binary order on lower-cased name, same on SQLite and PostgreSQL)."""
+class InactiveCategoryError(Exception):
+    pass
+
+
+class DuplicateCategoryNameError(Exception):
+    """`name` is the name stored in the database, not the one submitted."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(name)
+        self.name = name
+
+
+class CategoryNotFoundError(Exception):
+    def __init__(self, category_id: int) -> None:
+        super().__init__(category_id)
+        self.category_id = category_id
+
+
+class ProductNotFoundError(Exception):
+    def __init__(self, product_id: int) -> None:
+        super().__init__(product_id)
+        self.product_id = product_id
+
+
+class CategoryStateError(Exception):
+    """Deactivate on an inactive category, or reactivate on an active one."""
+
+    def __init__(self, name: str, state: str) -> None:
+        super().__init__(name, state)
+        self.name = name
+        self.state = state
+
+
+def _in_int4(value: int) -> bool:
+    return 1 <= value <= MAX_INT4
+
+
+def _category_rows() -> Select[tuple[Category, int]]:
+    """Categories with their product count (active and inactive products) in a single query."""
+    count = (
+        select(func.count(Product.id))
+        .where(Product.category_id == Category.id)
+        .correlate(Category)
+        .scalar_subquery()
+    )
+    return select(Category, count.label("product_count")).execution_options(populate_existing=True)
+
+
+def list_categories(session: Session, status: StatusFilter = StatusFilter.all) -> list[CategoryRow]:
+    """Categories by lower(name) in binary order, then id: same order on SQLite and PostgreSQL."""
     pg = session.get_bind().dialect.name == "postgresql"
     key = func.lower(Category.name)
-    return list(
-        session.scalars(select(Category).order_by(key.collate("C") if pg else key, Category.id))
+    stmt = _category_rows()
+    if status is StatusFilter.active:
+        stmt = stmt.where(Category.is_active.is_(True))
+    elif status is StatusFilter.inactive:
+        stmt = stmt.where(Category.is_active.is_(False))
+    stmt = stmt.order_by(key.collate("C") if pg else key, Category.id)
+    return [(row[0], row[1]) for row in session.execute(stmt)]
+
+
+def get_category(session: Session, category_id: int) -> CategoryRow:
+    row = None
+    if _in_int4(category_id):
+        row = session.execute(_category_rows().where(Category.id == category_id)).first()
+    if row is None:
+        raise CategoryNotFoundError(category_id)
+    return row[0], row[1]
+
+
+def _find_category_by_name(
+    session: Session, name: str, exclude_id: int | None = None
+) -> Category | None:
+    """Category whose name equals `name` ignoring case, across active and inactive ones.
+
+    Compared in Python (str.lower(), full Unicode) so that "Élan" and "élan" clash on SQLite
+    (whose lower() only folds ASCII) exactly as on PostgreSQL. The unique index stays the
+    authority for races (on SQLite, local dev only, it covers ASCII names).
+    """
+    key = name.lower()
+    for category in session.scalars(select(Category).order_by(Category.id)):
+        if category.id != exclude_id and category.name.lower() == key:
+            return category
+    return None
+
+
+def _is_category_name_violation(exc: IntegrityError) -> bool:
+    """True only for the unique index on lower(categories.name)."""
+    orig = exc.orig
+    constraint = getattr(getattr(orig, "diag", None), "constraint_name", None)  # psycopg
+    if constraint is not None:
+        return constraint == CATEGORY_NAME_INDEX
+    # SQLite: "UNIQUE constraint failed: index 'ux_categories_name_ci'"
+    return str(orig).strip() == f"UNIQUE constraint failed: index '{CATEGORY_NAME_INDEX}'"
+
+
+def _stored_name_after_conflict(session: Session, name: str, exclude_id: int | None) -> str:
+    """Name of the row that won a race (looked up after rollback); falls back to `name`."""
+    found = _find_category_by_name(session, name, exclude_id)
+    if found is None:
+        stmt = select(Category).where(func.lower(Category.name) == func.lower(name))
+        if exclude_id is not None:
+            stmt = stmt.where(Category.id != exclude_id)
+        found = session.scalars(stmt.order_by(Category.id)).first()
+    return found.name if found is not None else name
+
+
+def _commit_category(session: Session, name: str, exclude_id: int | None) -> None:
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        if _is_category_name_violation(exc):
+            raise DuplicateCategoryNameError(
+                _stored_name_after_conflict(session, name, exclude_id)
+            ) from exc
+        raise
+
+
+def create_category(session: Session, data: CategoryCreate) -> CategoryRow:
+    existing = _find_category_by_name(session, data.name)
+    if existing is not None:
+        raise DuplicateCategoryNameError(existing.name)
+    now = utcnow()
+    category = Category(
+        name=data.name, is_active=True, created_at=now, updated_at=now, deactivated_at=None
     )
+    session.add(category)
+    _commit_category(session, data.name, None)
+    return get_category(session, category.id)
+
+
+def rename_category(session: Session, category_id: int, data: CategoryUpdate) -> CategoryRow:
+    category, _count = get_category(session, category_id)
+    if data.name == category.name:
+        return get_category(session, category_id)  # same name: nothing to write
+    existing = _find_category_by_name(session, data.name, exclude_id=category_id)
+    if existing is not None:
+        raise DuplicateCategoryNameError(existing.name)
+    category.name = data.name
+    category.updated_at = utcnow()
+    _commit_category(session, data.name, category_id)
+    return get_category(session, category_id)
+
+
+def set_category_active(session: Session, category_id: int, active: bool) -> CategoryRow:
+    """Deactivate / reactivate. The UPDATE repeats the state check, so of two simultaneous
+    requests only one succeeds and the other gets the wrong-state error."""
+    category, _count = get_category(session, category_id)
+    name = category.name
+    wrong_state = CategoryStateError(name, "active" if active else "inactive")
+    if category.is_active == active:
+        raise wrong_state
+    now = utcnow()
+    result = session.execute(
+        update(Category)
+        .where(Category.id == category_id, Category.is_active.is_(not active))
+        .values(is_active=active, updated_at=now, deactivated_at=None if active else now)
+    )
+    if result.rowcount == 0:
+        session.rollback()
+        raise wrong_state
+    session.commit()
+    return get_category(session, category_id)
 
 
 def _is_sku_violation(exc: IntegrityError) -> bool:
@@ -125,13 +285,20 @@ def _is_sku_violation(exc: IntegrityError) -> bool:
     return str(orig).strip() == "UNIQUE constraint failed: products.sku"
 
 
+def get_product(session: Session, product_id: int) -> Product:
+    product = session.get(Product, product_id) if _in_int4(product_id) else None
+    if product is None:
+        raise ProductNotFoundError(product_id)
+    return product
+
+
 def create_product(session: Session, data: ProductCreate) -> Product:
     """Insert a product. The unique index on `sku` is the authority for duplicates."""
-    category = (
-        session.get(Category, data.category_id) if 1 <= data.category_id <= MAX_INT4 else None
-    )
+    category = session.get(Category, data.category_id) if _in_int4(data.category_id) else None
     if category is None:
         raise UnknownCategoryError
+    if not category.is_active:
+        raise InactiveCategoryError
     now = utcnow()
     product = Product(
         sku=data.sku,

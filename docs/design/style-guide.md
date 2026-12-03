@@ -242,6 +242,7 @@ The spike left about 68 numeric literals. Add a `size` group to `tokens.stylex.t
 | `size.listboxMax` | 240px | select list max height |
 | `size.emptyTextMax` | 360px | empty-state text max width |
 | `size.colSku` / `colCategory` / `colPrice` / `colCurrency` / `colStatus` | 140 / 112 / 112 / 64 / 96px | catalog table column widths (per-table widths may add their own) |
+| `size.colCount` (slice 007) | 104px | right-aligned count column (Categories table, "Products") |
 
 ## 4. Patterns
 
@@ -279,6 +280,7 @@ RAC `Table` / `TableHeader` / `Column` / `TableBody` / `Row` / `Cell`.
 - Keyboard: grid pattern. The table is one Tab stop; arrow keys move between cells; Tab leaves. Precision tooltips inside cells are reached by arrows. Enter/Space on a header sorts.
 - Empty state (`renderEmptyState`): dashed 48 px icon box (`border`, `radius.tile`, `accentText` glyph), title (h3, 800), one sentence in `textMuted`, a CTA. Two variants: "no data yet" (primary "+ New ...") and "no search results" (echo the query, "Clear search" secondary). `data-testid="empty-state"`.
 - Loading: skeleton rows (see 4.10). Error: see 4.11.
+- Variant: **fixed-order list with row action** (Categories, slice 007). No sorting: the order column keeps a static `↑` (`aria-hidden`) and `aria-sort="ascending"`. A row opens its edit panel on click or Enter (`onRowAction`; the grid stays one Tab stop). The row being edited is marked three ways, never by colour alone: `rowHover` tint on every cell, an inset `s3` accent bar on the first cell with a bold name, and `aria-current="true"` on the `<tr>`. Count columns: header and cell `textAlign: right`, mono, `tabular-nums`, width `size.colCount`.
 - Do: columns in this order: identifier, name, attributes, money, currency, status. Don't: centre numbers, use proportional figures, or let a table scroll the page horizontally at 1280 px.
 
 ### 4.4 Status badges
@@ -363,6 +365,7 @@ RAC `Form` (`validationBehavior="aria"`) + `TextField` / `Select` / `Switch`, ou
 - Switch: RAC `Switch` (native `role=switch`); track 44x24 pill; on = `accent` fill, thumb `onAccent`; off = `bg` fill, 1px `textMuted` border (use `borderControl` once tokenised), thumb `textMuted`; focus = `focusRingOn` on the track when `isFocusVisible`.
 - Actions row: right-aligned, secondary "Cancel" then primary "Save", size `field`.
 - Test ids: `field-<name>`, `field-<name>-error`, `error-banner`, `saved-banner`, `form-save`, `form-cancel`.
+- **Shared form kit** (`components/form/`, used by the product and category forms; the product edit form of slice 005 builds on it): `FormPanel` (panel shell, title, one always-mounted `role="status"` region, error banner, Escape to close), `NameField`, `useDeferredBlur` (blur errors wait until the pointer is released), `useFailureFocus` (focus returns to the first invalid field or where the user was), `nameRules`, `serverIssues` (409/422 mapping, "N fields need fixing"). Behaviour every form keeps: fields read-only and Cancel/Escape disabled while a request is pending, no double submit, `networkMode: 'always'` on mutations, the banner clears when the next action starts, a server error clears when its field is edited. Server errors come in two shapes: `detail[]` (fields) and a string `detail` (wrong state, not found), shown in the banner.
 
 ### 4.9 Toggles (theme, density)
 
@@ -380,6 +383,18 @@ Header chips (`Button variant=surface size=chip`, or `ToggleChip` for stateful o
 - Page/section load failure: panel with the empty-state layout, title "Could not load products", the API message in `textMuted`, a "Retry" secondary button (`refetch`), `role="alert"`. Colour is `errorText` on the title only; never rely on colour alone.
 - Inline/field errors: 4.8. Network or 5xx on submit: error banner (4.8) with the message.
 - `data-testid="error-state"`.
+
+### 4.12 Section nav
+
+Secondary navigation inside one workflow step (slice 007: Catalog has "Products" and "Categories"). It sits above the H1 on every route of that step, outside the panel.
+
+- `<nav aria-label="Catalog sections">` holding React Router `Link`s (not buttons). Component: `components/SectionNav.tsx`.
+- Look: `surface` chip (4.5: `btn.base` + `btn.surface`, `s6` x `s12`, `type.small` 600, `size.target` min height, `borderControl` outline, pill). The current link takes the pressed-chip look (`accent` border, `accentText`) and weight 700, so it differs by more than colour.
+- Current link: `aria-current="page"` on exactly one link. Decide "current" from the route group (Products is current on `/catalog`, `/catalog/new` and a future `/catalog/:id/edit`; Categories on everything under `/catalog/categories`), never from a bare prefix match, or "Products" would stay current on the Categories screens.
+- Links go to the section root and carry no query state: coming back to Products starts with the default search, sort and filter (Back restores the previous state, because that state lives in the URL).
+- Focus: `ui.focusRing`. Tab order: stepper, header toggles, section nav, page toolbar, table.
+- Test ids: `catalog-nav`, `nav-products`, `nav-categories`.
+- Do: use it for 2-4 sibling screens of one step. Don't: use it as a second stepper, or for in-page tabs that switch content without a route.
 
 ## 5. Accessibility checklist (per screen)
 

@@ -1,4 +1,8 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { categoriesKey } from './categories';
+import { ApiError, sendJson } from './request';
+
+export { ApiError, SubmitError, parseIssues, type FieldIssue } from './request';
 
 export interface CategoryRef {
   id: number;
@@ -19,15 +23,6 @@ export interface Product {
 export interface ProductList {
   items: Product[];
   total: number;
-}
-
-export class ApiError extends Error {
-  readonly status: number | null;
-  constructor(message: string, status: number | null) {
-    super(message);
-    this.name = 'ApiError';
-    this.status = status;
-  }
 }
 
 export const SORT_FIELDS = ['sku', 'name', 'category', 'status'] as const;
@@ -91,59 +86,8 @@ export interface ProductCreate {
   is_active: boolean;
 }
 
-/** One entry of the FastAPI `detail[]` array; `field` is the last element of `loc`. */
-export interface FieldIssue {
-  field: string;
-  message: string;
-}
-
-/** Failed create. `issues` is filled for 409/422 answers that carry the `detail[]` shape. */
-export class ProductCreateError extends ApiError {
-  readonly issues: readonly FieldIssue[];
-  constructor(message: string, status: number | null, issues: readonly FieldIssue[] = []) {
-    super(message, status);
-    this.name = 'ProductCreateError';
-    this.issues = issues;
-  }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
-}
-
-/** Reads `{"detail":[{"loc":[...,"field"],"msg":"..."}]}`; anything else yields no issues. */
-export function parseIssues(body: unknown): FieldIssue[] {
-  if (!isRecord(body) || !Array.isArray(body.detail)) return [];
-  const issues: FieldIssue[] = [];
-  for (const entry of body.detail as unknown[]) {
-    if (!isRecord(entry) || typeof entry.msg !== 'string' || !Array.isArray(entry.loc)) continue;
-    const last = (entry.loc as unknown[]).at(-1);
-    issues.push({ field: String(last ?? ''), message: entry.msg });
-  }
-  return issues;
-}
-
 export async function createProduct(body: ProductCreate): Promise<Product> {
-  let res: Response;
-  try {
-    res = await fetch('/api/products', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify(body),
-    });
-  } catch {
-    throw new ProductCreateError('The API is not reachable.', null);
-  }
-  if (res.ok) return (await res.json()) as Product;
-  let issues: FieldIssue[] = [];
-  if (res.status === 409 || res.status === 422) {
-    try {
-      issues = parseIssues(await res.json());
-    } catch {
-      issues = [];
-    }
-  }
-  throw new ProductCreateError(`The API answered with status ${res.status}.`, res.status, issues);
+  return sendJson<Product>('POST', '/api/products', body);
 }
 
 /** Creates a product, then marks every products query stale so the table, count and stepper refresh. */
@@ -155,6 +99,7 @@ export function useCreateProduct() {
     networkMode: 'always',
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: productsKey });
+      void queryClient.invalidateQueries({ queryKey: categoriesKey }); // product_count of the category changed
     },
   });
 }

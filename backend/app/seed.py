@@ -47,7 +47,7 @@ def seed(session: Session, *, reset: bool = False, empty: bool = False) -> None:
 
     for cid, name in CATEGORIES:
         if session.get(Category, cid) is None:
-            session.add(Category(id=cid, name=name, created_at=now))
+            session.add(Category(id=cid, name=name, is_active=True, created_at=now, updated_at=now))
     session.flush()
 
     if not empty:

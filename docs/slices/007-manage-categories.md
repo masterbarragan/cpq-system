@@ -3,7 +3,8 @@ id: 007
 type: story
 epic: Product catalog
 title: Manage product categories (list, create, rename, deactivate/reactivate)
-status: spec-approved
+status: committed
+approved_on: 2026-12-03
 jira: PLAY-55
 jira_epic: PLAY-51
 depends_on: [001, 002, 004]
@@ -30,7 +31,7 @@ As a **catalog manager**, I want to maintain the list of product categories myse
 - **AC13 (accessibility):** axe 0 violations on `/catalog/categories` (4 theme/density combinations), with the panel open and with errors shown; keyboard only: Tab reaches the section nav links, "+ New category" and the table (one stop); every stop shows a focus ring.
 
 ## Data model changes
-Migration `0002_category_status` (the first migration from 002 already has `categories.name VARCHAR(60)` with the case-insensitive unique index `ux_categories_name_ci` on `lower(name)`):
+Migration `0003_category_status` (planned as `0002`; slice 010 took that number) (the first migration from 002 already has `categories.name VARCHAR(60)` with the case-insensitive unique index `ux_categories_name_ci` on `lower(name)`):
 
 `categories` (altered; use Alembic batch mode on SQLite)
 | Column | Type | Notes |
@@ -82,6 +83,8 @@ Additive change to 004's response (`id`, `name` unchanged; `total` and the other
 | wrong state | 409 | `{"detail":"Category Accessories is already inactive"}` / `"Category Compute Hardware is already active"` |
 | unknown id | 404 | `{"detail":"Category 99 not found"}` |
 | `DELETE /api/categories/{id}` | 405 | `{"detail":"Method Not Allowed"}` |
+
+`GET /api/products/{id}` (needed by AC5 and AC7) is built here with the contract of slice 005: `200` product object, or `404 {"detail": "Product 999 not found"}`.
 
 Change to 004's `POST /api/products`: an existing but inactive `category_id` → `422 {"detail":[{"loc":["body","category_id"],"msg":"Category is inactive","type":"value_error"}]}`. Unknown id stays "Unknown category".
 
@@ -215,6 +218,7 @@ Run `uv run python -m app.seed --reset` first.
 5. **UI:** a Categories screen reachable from within step 01 Catalog via a secondary section nav, following the style guide.
 6. **Accepted default (carried from the epic):** case-insensitive, not accent-aware comparison (`lower()`), same as 003.
 7. **No confirmation dialog when deactivating a category** (approved 2026-11-23). It's one click to undo. Reusing 006's dialog for categories can be a later follow-up.
+8. **Category names reject hidden control characters** (`422` "Name contains invalid characters"), like product names in 004. Added during the build and accepted with the UAT approval (2026-12-03).
 
 ## Open questions
 

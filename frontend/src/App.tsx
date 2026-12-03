@@ -3,6 +3,8 @@ import { useState } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
 import { CatalogPage } from './features/catalog/CatalogPage';
+import { CatalogSection } from './features/catalog/CatalogSection';
+import { CategoriesPage } from './features/catalog/CategoriesPage';
 import { PlaceholderPage } from './features/placeholder/PlaceholderPage';
 import { PreferencesProvider } from './state/preferences';
 
@@ -21,9 +23,17 @@ export function App({ client }: { client?: QueryClient }) {
         <Routes>
           <Route element={<AppShell />}>
             <Route index element={<Navigate to="/catalog" replace />} />
-            <Route path="catalog" element={<CatalogPage />}>
-              {/* Same element for /catalog and /catalog/new: opening the panel never remounts the table. */}
-              <Route path="new" element={null} />
+            <Route path="catalog" element={<CatalogSection />}>
+              {/* Pathless layout routes keep one page element per screen: opening or closing a panel never remounts its table. */}
+              <Route element={<CatalogPage />}>
+                <Route index element={null} />
+                <Route path="new" element={null} />
+              </Route>
+              <Route path="categories" element={<CategoriesPage />}>
+                <Route index element={null} />
+                <Route path="new" element={null} />
+                <Route path=":id/edit" element={null} />
+              </Route>
             </Route>
             <Route
               path="price-books"

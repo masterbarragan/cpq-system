@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { axe } from 'vitest-axe';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { detail, issue, mockCatalogApi, postCalls, CATEGORY_ITEMS } from './catalogApi';
-import { renderApp, router } from './helpers';
+import { renderApp, requestedUrls, router } from './helpers';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -627,17 +627,22 @@ describe('server errors (AC9, U7)', () => {
 });
 
 describe('categories (AC5)', () => {
-  it('defaults to the first category when "Hardware" is absent', async () => {
+  it('loads only active categories and starts empty with the placeholder when Hardware is not among them (slice 007, AC12)', async () => {
     const { fn } = mockCatalogApi({ categories: 'no-hardware' });
     const user = userEvent.setup();
     renderApp('/catalog/new');
-    await waitFor(() => expect(screen.getByTestId('field-category-value')).toHaveTextContent('Accessories'));
+    await screen.findByTestId('product-form');
+    await waitFor(() => expect(requestedUrls(fn)).toContain('/api/categories?status=active'));
+    await waitFor(() => expect(screen.queryByTestId('category-loading')).toBeNull());
+    expect(screen.getByTestId('field-category-value')).toHaveTextContent('Select a category');
     await user.type(skuInput(), 'abc');
     await user.click(nameInput());
     await user.paste('Thing');
     await user.click(save());
-    await screen.findByTestId('saved-banner');
-    expect(bodyOf(fn)).toMatchObject({ category_id: 6 });
+    expect(await screen.findByTestId('field-category-error')).toHaveTextContent('Category is required');
+    expect(screen.getByTestId('error-banner-count')).toHaveTextContent('1 field needs fixing');
+    expect(screen.getByTestId('field-category-trigger')).toHaveFocus();
+    expect(postCalls(fn)).toHaveLength(0);
   });
 
   it('shows a loading state while categories load', async () => {

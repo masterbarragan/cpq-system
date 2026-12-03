@@ -1,7 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { color, density, font, radius, size, space, type } from '../../design/tokens.stylex';
 
-/** Styles of the "New product" side panel (style guide 4.8). Tokens only. */
+/** Styles of the form side panels (products, categories; style guide 4.8). Tokens only. */
 export const f = stylex.create({
   panel: {
     boxSizing: 'border-box',

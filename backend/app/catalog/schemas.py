@@ -14,6 +14,8 @@ from pydantic import (
 from pydantic_core import PydanticCustomError
 
 from app.catalog.rules import (
+    CATEGORY_NAME_MAX_LENGTH,
+    CATEGORY_NAME_TOO_LONG_MESSAGE,
     NAME_INVALID_MESSAGE,
     NAME_MAX_LENGTH,
     NAME_REQUIRED_MESSAGE,
@@ -58,8 +60,58 @@ class ProductList(BaseModel):
     total: int
 
 
+class CategoryOut(BaseModel):
+    """A category as managed by slice 007. `product_count` counts active and inactive products."""
+
+    id: int
+    name: str
+    is_active: bool
+    product_count: int
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
+    deactivated_at: UtcDatetime | None
+
+
 class CategoryList(BaseModel):
-    items: list[CategoryRef]
+    items: list[CategoryOut]
+    total: int
+
+
+def _clean_category_name(value: str) -> str:
+    value = value.strip()
+    if not value:
+        raise PydanticCustomError("value_error", NAME_REQUIRED_MESSAGE)
+    if has_invalid_name_chars(value):
+        raise PydanticCustomError("value_error", NAME_INVALID_MESSAGE)
+    if len(value) > CATEGORY_NAME_MAX_LENGTH:
+        raise PydanticCustomError("value_error", CATEGORY_NAME_TOO_LONG_MESSAGE)
+    return value
+
+
+class CategoryCreate(BaseModel):
+    """Body of POST /api/categories. New categories are always active; extra fields are rejected."""
+
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"name": "Cabling"}]})
+
+    name: StrictStr = Field(description="Trimmed; 1-60 characters; unique ignoring case.")
+
+    @field_validator("name")
+    @classmethod
+    def _check_name(cls, value: str) -> str:
+        return _clean_category_name(value)
+
+
+class CategoryUpdate(BaseModel):
+    """Body of PATCH /api/categories/{id}: only the name can change."""
+
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"name": "Cables"}]})
+
+    name: StrictStr = Field(description="Trimmed; 1-60 characters; unique ignoring case.")
+
+    @field_validator("name")
+    @classmethod
+    def _check_name(cls, value: str) -> str:
+        return _clean_category_name(value)
 
 
 class ProductCreate(BaseModel):
@@ -114,3 +166,9 @@ class ErrorResponse(BaseModel):
     """Error body (FastAPI `detail[]` shape): each item has only loc, msg and type."""
 
     detail: list[ErrorItem]
+
+
+class MessageResponse(BaseModel):
+    """Error body with a plain string detail (404 not found, 409 wrong state)."""
+
+    detail: str

@@ -1,7 +1,9 @@
 import { vi } from 'vitest';
+import type { Category } from '../api/categories';
 import type { Product } from '../api/products';
 import { SEED, productList } from './helpers';
 
+/** The seeded categories as the product form lists them (id and name; API order). */
 export const CATEGORY_ITEMS = [
   { id: 6, name: 'Accessories' },
   { id: 1, name: 'Hardware' },
@@ -12,48 +14,162 @@ export const CATEGORY_ITEMS = [
   { id: 4, name: 'Storage' },
 ];
 
+const SEED_CATEGORIES: ReadonlyArray<[number, string]> = [
+  [1, 'Hardware'],
+  [2, 'Software'],
+  [3, 'Networking'],
+  [4, 'Storage'],
+  [5, 'Services'],
+  [6, 'Accessories'],
+  [7, 'Power'],
+];
+
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
 export const issue = (field: string, msg: string, type = 'value_error') => ({ loc: ['body', field], msg, type });
 export const detail = (status: number, ...issues: ReturnType<typeof issue>[]) => json({ detail: issues }, status);
+/** Wrong-state 409, 404 and 405 carry a plain string `detail`. */
+export const textDetail = (status: number, message: string) => json({ detail: message }, status);
 
 type Handler = (body: Record<string, unknown>) => Response | Promise<Response> | undefined;
+
+/** One request to /api/categories..., recorded for assertions and offered to `onCategory`. */
+export interface CategoryCall {
+  method: string;
+  path: string;
+  body: Record<string, unknown> | null;
+}
 
 interface Options {
   /** Categories answer: the list, an HTTP failure, or never. */
   categories?: 'ok' | 'fail' | 'empty' | 'pending' | 'no-hardware';
-  /** Fails the first N category requests, then answers normally (Retry). */
+  /** Fails the first N category-list requests, then answers normally (Retry). */
   categoryFailures?: number;
-  /** Overrides the POST answer; return undefined to fall through to the stateful default. */
+  /** Overrides the product POST answer; return undefined to fall through to the stateful default. */
   onPost?: Handler;
+  /** Overrides any /api/categories request (list, one, create, rename, status change); undefined falls through. */
+  onCategory?: (call: CategoryCall) => Response | Promise<Response> | undefined;
   rows?: typeof SEED;
 }
 
-/** Stateful test double of slice 002-004: GET /api/products (sku order), GET /api/categories, POST /api/products. */
-export function mockCatalogApi(options: Options = {}) {
-  const rows = [...(options.rows ?? SEED)];
-  const posts: Array<Record<string, unknown>> = [];
-  let categoryFailures = options.categoryFailures ?? 0;
+interface CategoryState {
+  id: number;
+  name: string;
+  active: boolean;
+  created: string;
+  updated: string;
+  deactivated: string | null;
+}
 
-  const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = new URL(String(input), 'http://localhost');
-    if (url.pathname === '/api/categories') {
+const NAME_MAX = 60;
+
+/** Stateful test double of slices 002-004 and 007: products and categories, as the backend answers them. */
+export function mockCatalogApi(options: Options = {}) {
+  const rows = (options.rows ?? SEED).map((r) => [...r] as (typeof SEED)[number]);
+  const posts: Array<Record<string, unknown>> = [];
+  const categoryCalls: CategoryCall[] = [];
+  let categoryFailures = options.categoryFailures ?? 0;
+  let clock = 0;
+  const stamp = () => `2026-11-23T10:${String(10 + clock++).padStart(2, '0')}:00Z`;
+  const cats: CategoryState[] = SEED_CATEGORIES.map(([id, name]) => ({
+    id,
+    name,
+    active: !(options.categories === 'no-hardware' && name === 'Hardware'),
+    created: '2026-11-23T09:00:00Z',
+    updated: '2026-11-23T09:00:00Z',
+    deactivated: options.categories === 'no-hardware' && name === 'Hardware' ? '2026-11-23T09:00:00Z' : null,
+  }));
+
+  const view = (c: CategoryState): Category => ({
+    id: c.id,
+    name: c.name,
+    is_active: c.active,
+    product_count: rows.filter((r) => r[2] === c.name).length,
+    created_at: c.created,
+    updated_at: c.updated,
+    deactivated_at: c.deactivated,
+  });
+  const find = (idText: string) => cats.find((c) => String(c.id) === idText);
+  const nameIssue = (raw: unknown, ownId?: number): Response | null => {
+    const name = typeof raw === 'string' ? raw.trim() : '';
+    if (name === '') return detail(422, issue('name', 'Name is required'));
+    if ([...name].length > NAME_MAX) return detail(422, issue('name', `At most ${NAME_MAX} characters`));
+    const clash = cats.find((c) => c.name.toLowerCase() === name.toLowerCase() && c.id !== ownId);
+    return clash ? detail(409, issue('name', `Category ${clash.name} already exists`, 'duplicate')) : null;
+  };
+
+  async function categoryApi(url: URL, init?: RequestInit): Promise<Response> {
+    const method = init?.method ?? 'GET';
+    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
+    const call: CategoryCall = { method, path: url.pathname + url.search, body };
+    categoryCalls.push(call);
+    const forced = await options.onCategory?.(call);
+    if (forced) return forced;
+    const [, , , idText, action] = url.pathname.split('/');
+
+    if (idText === undefined) {
+      if (method === 'POST') {
+        const bad = nameIssue(body?.name);
+        if (bad) return bad;
+        const made: CategoryState = { id: Math.max(...cats.map((c) => c.id)) + 1, name: String(body?.name).trim(), active: true, created: stamp(), updated: '', deactivated: null };
+        made.updated = made.created;
+        cats.push(made);
+        return json(view(made), 201);
+      }
       if (options.categories === 'pending') return new Promise<Response>(() => {});
       if (options.categories === 'fail' || categoryFailures > 0) {
         categoryFailures = Math.max(0, categoryFailures - 1);
         return new Response('boom', { status: 500 });
       }
-      if (options.categories === 'empty') return json({ items: [] });
-      if (options.categories === 'no-hardware') return json({ items: CATEGORY_ITEMS.filter((c) => c.name !== 'Hardware') });
-      return json({ items: CATEGORY_ITEMS });
+      if (options.categories === 'empty') return json({ items: [], total: 0 });
+      const status = url.searchParams.get('status') ?? 'all';
+      const items = cats
+        .filter((c) => status === 'all' || (status === 'active') === c.active)
+        .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.id - b.id)
+        .map(view);
+      return json({ items, total: items.length });
     }
+
+    if (!/^\d+$/.test(idText)) return detail(422, { loc: ['path', 'category_id'], msg: 'Input should be a valid integer', type: 'int_parsing' });
+    const cat = find(idText);
+    if (!cat) return textDetail(404, `Category ${idText} not found`);
+    if (method === 'GET') return json(view(cat));
+    if (method === 'PATCH') {
+      const bad = nameIssue(body?.name, cat.id);
+      if (bad) return bad;
+      const next = String(body?.name).trim();
+      if (next !== cat.name) {
+        rows.forEach((r) => {
+          if (r[2] === cat.name) r[2] = next;
+        });
+        cat.name = next;
+        cat.updated = stamp();
+      }
+      return json(view(cat));
+    }
+    if (method === 'POST' && (action === 'deactivate' || action === 'reactivate')) {
+      const activate = action === 'reactivate';
+      if (cat.active === activate) return textDetail(409, `Category ${cat.name} is already ${activate ? 'active' : 'inactive'}`);
+      cat.active = activate;
+      cat.updated = stamp();
+      cat.deactivated = activate ? null : cat.updated;
+      return json(view(cat));
+    }
+    return textDetail(405, 'Method Not Allowed');
+  }
+
+  const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://localhost');
+    if (url.pathname.startsWith('/api/categories')) return categoryApi(url, init);
     if (init?.method === 'POST') {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       posts.push(body);
       const forced = await options.onPost?.(body);
       if (forced) return forced;
-      const categoryName = CATEGORY_ITEMS.find((c) => c.id === body.category_id)?.name ?? 'Hardware';
+      const category = cats.find((c) => c.id === body.category_id);
+      if (category && !category.active) return detail(422, issue('category_id', 'Category is inactive'));
+      const categoryName = category?.name ?? 'Hardware';
       rows.push([String(body.sku), String(body.name), categoryName, body.is_active === true]);
       const created: Product = {
         id: rows.length,
@@ -76,10 +192,18 @@ export function mockCatalogApi(options: Options = {}) {
         return q === '' || [sku, name, cat].some((v) => v.toLowerCase().includes(q));
       })
       .sort((a, b) => (a[0] < b[0] ? -1 : 1));
-    return json(productList(sorted));
+    const list = productList(sorted);
+    list.items.forEach((p) => {
+      p.category.id = cats.find((c) => c.name === p.category.name)?.id ?? p.category.id;
+    });
+    return json(list);
   });
   vi.stubGlobal('fetch', fn);
-  return { fn, posts, rows };
+  return { fn, posts, rows, categoryCalls, cats };
 }
 
-export const postCalls = (fn: ReturnType<typeof vi.fn>) => fn.mock.calls.filter((c) => (c[1] as RequestInit | undefined)?.method === 'POST');
+export const postCalls = (fn: ReturnType<typeof vi.fn>) =>
+  fn.mock.calls.filter((c) => (c[1] as RequestInit | undefined)?.method === 'POST' && String(c[0]) === '/api/products');
+
+/** Requests that change categories (POST / PATCH), in order. */
+export const categoryWrites = (calls: readonly CategoryCall[]) => calls.filter((c) => c.method !== 'GET');

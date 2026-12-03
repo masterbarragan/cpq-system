@@ -273,7 +273,7 @@ describe('accessibility (AC9, axe)', () => {
     expect(await axe(container, AXE_OPTIONS)).toHaveNoViolations();
   });
 
-  it('the stepper links, toggles, search and status group are tab stops, the table is one stop', async () => {
+  it('the stepper links, toggles, section nav, search and status group are tab stops, the table is one stop', async () => {
     mockFetchOk();
     const user = userEvent.setup();
     renderApp();
@@ -288,6 +288,10 @@ describe('accessibility (AC9, axe)', () => {
     expect(screen.getByTestId('toggle-theme')).toHaveFocus();
     await user.tab();
     expect(screen.getByTestId('toggle-density')).toHaveFocus();
+    await user.tab(); // slice 007: the section nav sits above the H1, before the toolbar
+    expect(screen.getByTestId('nav-products')).toHaveFocus();
+    await user.tab();
+    expect(screen.getByTestId('nav-categories')).toHaveFocus();
     await user.tab();
     expect(screen.getByTestId('search-input')).toHaveFocus();
     await user.tab();

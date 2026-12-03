@@ -38,3 +38,27 @@ def has_invalid_name_chars(value: str) -> bool:
     Ordinary Unicode (accents, emoji, ZWJ sequences, other format characters) is allowed.
     """
     return any(unicodedata.category(ch) in ("Cc", "Cs") for ch in value)
+
+
+# --- Categories (slice 007) ---
+
+CATEGORY_NAME_MAX_LENGTH = 60
+CATEGORY_NAME_TOO_LONG_MESSAGE = "At most 60 characters"
+INACTIVE_CATEGORY_MESSAGE = "Category is inactive"
+
+
+def duplicate_category_message(name: str) -> str:
+    return f"Category {name} already exists"
+
+
+def category_state_message(name: str, state: str) -> str:
+    """`state` is "active" or "inactive": the state the category is already in."""
+    return f"Category {name} is already {state}"
+
+
+def category_not_found_message(category_id: int) -> str:
+    return f"Category {category_id} not found"
+
+
+def product_not_found_message(product_id: int) -> str:
+    return f"Product {product_id} not found"

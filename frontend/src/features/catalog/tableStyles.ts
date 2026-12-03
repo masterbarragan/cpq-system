@@ -42,6 +42,13 @@ export const t = stylex.create({
   wSku: { width: size.colSku },
   wCat: { width: size.colCategory },
   wStatus: { width: size.colStatus },
+  wCount: { width: size.colCount },
+  thRight: { textAlign: 'right' },
+  // Right-aligned counts: mono, tabular figures (style guide 4.3).
+  cCount: { textAlign: 'right', fontFamily: font.mono, fontVariantNumeric: 'tabular-nums', fontSize: density.cellSize },
+  // The row whose edit panel is open: tint, a bar on its first cell and a bolder name (not colour alone).
+  tdEditing: { backgroundColor: color.rowHover },
+  tdEditingFirst: { boxShadow: `inset ${space.s3} 0 0 ${color.accent}`, fontWeight: type.wBold },
   cSku: { fontFamily: font.mono, fontVariantNumeric: 'tabular-nums', fontSize: density.cellSize },
   cName: { fontWeight: type.wMedium },
   cCat: { color: color.textMuted },
@@ -55,4 +62,5 @@ export const t = stylex.create({
   skelName: { width: '60%' },
   skelCat: { width: '70%' },
   skelStatus: { width: '60%' },
+  skelCount: { width: '40%', marginInlineStart: 'auto' },
 });

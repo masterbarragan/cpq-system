@@ -5,20 +5,12 @@ import { DEFAULT_QUERY, useProducts, type ProductQuery } from '../../api/product
 import { Button } from '../../components/Button';
 import { Panel } from '../../components/Panel';
 import { StateBlock } from '../../components/StateBlock';
-import { color, size, space, type } from '../../design/tokens.stylex';
 import { CatalogToolbar } from './CatalogToolbar';
 import { parseCatalogParams, toCatalogParams } from './catalogUrl';
 import { LoadingTable } from './LoadingTable';
+import { pg } from './pageStyles';
 import { ProductFormPanel } from './ProductFormPanel';
 import { ProductTable } from './ProductTable';
-
-const s = stylex.create({
-  layout: { display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: space.s18 },
-  tableCol: { flexGrow: 1, flexShrink: 1, flexBasis: `calc(${size.formPanel} * 1.5)`, minWidth: 0 },
-  head: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: space.s10, paddingInline: space.s12, paddingBottom: space.s10 },
-  h1: { margin: 0, fontSize: type.h1, fontWeight: type.wXBold, letterSpacing: '-0.02em' },
-  count: { color: color.textMuted, fontWeight: type.wSemi, fontSize: type.count },
-});
 
 const DEBOUNCE_MS = 250;
 
@@ -76,15 +68,15 @@ export function CatalogPage() {
   const total = products.data?.total;
 
   return (
-    <div data-testid="catalog-layout" {...stylex.props(s.layout)}>
-      <div data-testid="catalog-table-column" {...stylex.props(s.tableCol)}>
+    <div data-testid="catalog-layout" {...stylex.props(pg.layout)}>
+      <div data-testid="catalog-table-column" {...stylex.props(pg.tableCol)}>
         <Panel labelledBy="catalog-title" testId="catalog-panel">
-          <div data-testid="catalog-head" {...stylex.props(s.head)}>
-            <h1 id="catalog-title" data-testid="catalog-title" {...stylex.props(s.h1)}>
+          <div data-testid="catalog-head" {...stylex.props(pg.head)}>
+            <h1 id="catalog-title" data-testid="catalog-title" {...stylex.props(pg.h1)}>
               Catalog
             </h1>
             {total !== undefined && (
-              <span data-testid="product-count" {...stylex.props(s.count)}>
+              <span data-testid="product-count" {...stylex.props(pg.count)}>
                 {total} {total === 1 ? 'product' : 'products'}
               </span>
             )}
