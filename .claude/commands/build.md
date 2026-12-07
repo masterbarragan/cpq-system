@@ -30,6 +30,7 @@ QA is standalone and outside this project (see CLAUDE.md), so **don't run or del
 - Run the full suite yourself: backend `uv run pytest` and `uv run ruff check .`; frontend `npm run test`, `npm run lint` and `npm run typecheck`. If anything fails, send the exact output back to the responsible dev agent and repeat until green. Give up after 3 loops and report to the human.
 - Check that every AC is covered by at least one pytest or Vitest test, and list any AC that has only manual QA steps.
 - Write the UAT checklist `docs/uat/$ARGUMENTS-*.md` from the spec's QA steps: URLs, seed data, click-by-click steps, expected results, and a ✅/❌ column.
+- Every check you add beyond the spec's QA steps (a review finding, a rule added during the build, an edge case) also goes into the spec's **QA test steps**, in the same table and format, with the next free number. The spec stays the source of truth for QA steps. They are never copied to Jira.
 
 ## 4. Review
 Delegate to **code-reviewer**. On `BLOCK`, send the blockers to the responsible dev agent, then re-run step 3 and the review. Give up after 2 loops and report.
@@ -38,7 +39,7 @@ Delegate to **code-reviewer**. On `BLOCK`, send the blockers to the responsible 
 Run the steps from `/run-app`: migrate, seed, start the API on :8000 and the frontend on :5173. Open the UI page from the UAT checklist in the browser pane and take one screenshot to confirm it actually renders. Leave the servers running.
 
 ## 6. Hand off
-Set `status: awaiting-uat`, and update the slice's Status cell in the README.md "Slices ↔ Jira" table. Comment on the slice's Jira ticket: "Ready for QA/UAT, checklist: docs/uat/…, app: http://localhost:5173/…". Also confirm that the ticket's QA test steps still match what was built, and update the ticket description if they've drifted. Present:
+Set `status: awaiting-uat`, and update the slice's Status cell in the README.md "Slices ↔ Jira" table. Comment on the slice's Jira ticket: "Ready for QA/UAT, checklist: docs/uat/…, app: http://localhost:5173/…". Don't put QA test steps in the ticket, in the description or a comment: they stay in the spec and the checklist. If the build changed an AC, update the ACs in the description. Present:
 - what was built (3–5 bullets)
 - test results per suite + review verdict (and any nits that weren't fixed)
 - **the UAT checklist path** and its URLs

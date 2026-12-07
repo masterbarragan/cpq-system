@@ -150,7 +150,7 @@ A slice should be buildable and reviewable in one sitting: ≤ ~1 entity or 1 pr
 | `frontend-dev` | React screens, API client, Vitest. |
 | `code-reviewer` | Read-only review against this file's rules; reports, doesn't fix. |
 
-**QA is a standalone activity, outside this project.** Claude never runs or delegates to QA agents here, and this repo contains no Playwright/E2E tests. Standalone QA tests each slice independently from its Jira Story (the QA steps at API / SQL / UI level).
+**QA is a standalone activity, outside this project.** Claude never runs or delegates to QA agents here, and this repo contains no Playwright/E2E tests. Standalone QA tests each slice independently from its documentation: the QA test steps at API / SQL / UI level in `docs/slices/NNN-*.md` and the UAT checklist in `docs/uat/NNN-*.md`. **QA test steps never go into Jira.**
 Within this project:
 - **Dev agents** ship pytest and Vitest tests, including `vitest-axe` checks.
 - **The orchestrating session** writes the Gate 2 UAT checklist `docs/uat/NNN-*.md` from the spec's QA steps (URLs, steps, expected results) for the human.
@@ -165,12 +165,13 @@ The main session orchestrates; subagents do not talk to each other. Pass each on
 - **Story = one slice file** (`docs/slices/NNN-*.md`, `type: story`). Its description holds:
   1. the user story
   2. all acceptance criteria, verbatim
-  3. **QA test steps at three levels for every AC**: **API** (request, status, response), **Backend / SQL** (`SELECT` queries against `backend/cpq.db`, expected rows), and **UI** (click-by-click steps, values on screen)
-  4. Definition of Done: backend + UI + migrations + pytest/Vitest tests green, review passed, UAT approved. Standalone QA runs separately.
-  5. `Spec: docs/slices/NNN-*.md`
+  3. Definition of Done: backend + UI + migrations + pytest/Vitest tests green, review passed, UAT approved. Standalone QA runs separately.
+  4. `Spec: docs/slices/NNN-*.md`
+
+  The QA test steps (**API**, **Backend / SQL**, **UI**, for every AC) live **only in the docs**: the spec's "QA test steps" section and the UAT checklist. The ticket has no "QA test steps" section, not even a pointer to them. Never copy them into a ticket's description or comments.
 - **Spike = the only exception** (`type: spike`). It's a timeboxed investigation that answers a question (e.g. "which PDF library", "how to model tiered pricing") and is not QA-tested. Its deliverable is a findings doc in `docs/spikes/NNN-*.md` with a recommendation. It's created with the **Spike** issue type (id `10009`) and summary `Spike: …`. Its description: the question, the timebox, and the expected output.
 - Summaries: `[CPQ-NNN] <slice title>`. Labels: `cpq`, `slice-NNN`. Every Story/Spike has the Epic as its parent.
-- **Tickets are created only after Gate 1 approval**, never for a `draft` spec. The spec file is the source of truth; Jira mirrors it.
+- **Tickets are created only after Gate 1 approval**, never for a `draft` spec. The spec file is the source of truth; Jira mirrors its user story and ACs, not its QA steps.
 - **README.md "Slices ↔ Jira" table:** one row per slice (slice, type, title, epic, Jira key, depends on, status). The commands keep it in sync with the frontmatter.
 - Frontmatter keys after creation: `jira: PLAY-13` (the slice's own ticket) and `jira_epic: PLAY-12`.
 - Status sync (find transitions with `listJiraIssueTransitions`):

@@ -42,7 +42,7 @@ Mark each row ✅ or ❌, and add a note for anything that looks off.
 | U13 | AC13 | Reload `/catalog/categories`, press Tab from the address bar | Focus visits the 3 stepper links, the 2 toggles, "Products", "Categories", "+ New category", then the table (one stop); visible ring on each | | |
 | U14 | AC13 | Open the screen in the browser, run the **axe DevTools** extension (the automated check is `vitest-axe` in `npm run test`) | 0 axe violations (4 theme/density combinations, panel open, errors shown) | | |
 
-Extra rows, not in the spec's QA steps:
+Rows added during the build (also in the spec's QA steps):
 
 | # | AC | Steps | Expected on screen | ✅/❌ | Notes |
 |---|----|-------|--------------------|------|-------|
@@ -87,7 +87,7 @@ Use "Try it out" in http://localhost:8000/docs.
 | A28 | AC6 | `POST /api/categories/6/reactivate` | 200 | `is_active` true, `deactivated_at` null | | |
 | A29 | AC8 | repeat A26 | 201 | `category` `{"id":6,"name":"Accessories"}` | | |
 | A30 | AC6 | `DELETE /api/categories/6` (curl `-X DELETE`) | 405 | `{"detail":"Method Not Allowed"}` | | |
-| A31 | AC3 | `POST /api/categories` `{"name":"a\u0000b"}` (hidden control character; not in the spec) | 422 | `loc` `["body","name"]`, "Name contains invalid characters" | | |
+| A31 | AC3 | `POST /api/categories` `{"name":"a\u0000b"}` (hidden control character; decision 8) | 422 | `loc` `["body","name"]`, "Name contains invalid characters" | | |
 | A32 | AC5 | `GET /api/products/999` | 404 | `{"detail":"Product 999 not found"}` | | |
 
 A14: the API shows whole seconds, so wait a second after A6 or `updated_at` can look equal to `created_at`.

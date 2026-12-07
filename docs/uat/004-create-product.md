@@ -42,7 +42,7 @@ Mark each row ✅ or ❌, and add a note for anything that looks off.
 | U13 | AC11 | Stop API, `uv run python -m app.seed --reset --empty`, start API, open `/catalog` | Empty state "No products yet" now has a "+ New product" button; clicking it opens the form. Re-seed with `--reset` afterwards. | | |
 | U14 | AC8 | Open the screen in the browser and run the **axe DevTools** extension (the automated check is `vitest-axe` in `npm run test`) | axe 0 violations with the form open, with errors shown, in dark and light | | |
 
-Extra rows, not in the spec's QA steps (they cover what the code review found):
+Rows added during the build (also in the spec's QA steps):
 
 | # | AC | Steps | Expected on screen | ✅/❌ | Notes |
 |---|----|-------|--------------------|------|-------|
@@ -84,7 +84,7 @@ Use "Try it out" in http://localhost:8000/docs. `POST` means `POST /api/products
 | A23 | AC6 | `POST` `{"sku":"SRV-OLD-01","name":"Legacy Tower Server","category_id":1,"is_active":false}` | 201 | `is_active` false, `deactivated_at` = `created_at` | | |
 | A24 | AC7 | `POST` `{"sku":"TST-XTRA-01","name":"Extra","category_id":1,"list_price":"10.00"}` | 422 | `loc` `["body","list_price"]`, extra field not permitted | | |
 | A25 | AC2 | `POST` with body `{}` | 422 | 3 errors: `sku`, `name`, `category_id` | | |
-| A26 | AC4 | `POST` `{"sku":"TST-CTRL-01","name":"a\u0000b","category_id":1}` (hidden control character; added during the build) | 422 | `loc` `["body","name"]`, `msg` "Name contains invalid characters" | | |
+| A26 | AC4 | `POST` `{"sku":"TST-CTRL-01","name":"a\u0000b","category_id":1}` (hidden control character; decision 6) | 422 | `loc` `["body","name"]`, `msg` "Name contains invalid characters" | | |
 
 ## Backend / SQL
 

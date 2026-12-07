@@ -18,7 +18,7 @@ As a **catalog manager**, I want to maintain the list of product categories myse
 ## Acceptance criteria
 - **AC1 (list API):** Given the seeded DB, `GET /api/categories` returns `200` with `total: 7` and the 7 categories sorted by name case-insensitively (tie-breaker `id`): `Accessories, Hardware, Networking, Power, Services, Software, Storage`, each with `id`, `name`, `is_active` (all true), `product_count` (all products using it, active and inactive: Accessories 1, Hardware 2, Networking 1, Power 1, Services 2, Software 2, Storage 1), `created_at`, `updated_at`, `deactivated_at` (null). `?status=active|inactive|all` filters (default `all`); `status=deleted` → `422`. `GET /api/categories/1` returns Hardware; `GET /api/categories/99` → `404 {"detail": "Category 99 not found"}`.
 - **AC2 (create):** `POST /api/categories {"name": "Cabling"}` → `201` with `id` 8, `is_active` true, `product_count` 0, `deactivated_at` null, header `Location: /api/categories/8`. The name is trimmed (`"  Licences  "` is stored as `"Licences"`). New categories are always active; any other field (e.g. `is_active`) → `422` (extra field).
-- **AC3 (name rules):** whitespace-only or empty → `422` "Name is required"; 61 characters → `422` "At most 60 characters"; exactly 60 characters → accepted. Errors use `loc ["body","name"]`.
+- **AC3 (name rules):** whitespace-only or empty → `422` "Name is required"; 61 characters → `422` "At most 60 characters"; exactly 60 characters → accepted; a name that still contains a control character after trimming (Unicode `Cc`, e.g. NUL or a tab) or a lone surrogate (`Cs`) → `422` "Name contains invalid characters" (Decision 8). Errors use `loc ["body","name"]`.
 - **AC4 (unique, case-insensitive):** A name equal to an existing one ignoring case, after trimming, active **or inactive**, is rejected with `409` in the `detail[]` shape: `"hardware"` → "Category Hardware already exists" (the message quotes the stored name); `"  POWER "` → "Category Power already exists". Comparison is case-insensitive only (`lower()`), not accent-insensitive.
 - **AC5 (rename):** `PATCH /api/categories/8 {"name": "Cables"}` → `200`, `updated_at` later than before. Renaming to the own name in another case (`"CABLES"`) is not a conflict (`200`). Renaming to another category's name (`"software"`) → `409` "Category Software already exists". Same name rules as AC3. Unknown id → `404`. Products show the new name everywhere at once (they reference the category by id): after renaming Hardware (id 1) to "Compute Hardware", `GET /api/products/5` has `category {"id": 1, "name": "Compute Hardware"}`.
 - **AC6 (deactivate / reactivate):** `POST /api/categories/6/deactivate` → `200`, `is_active` false, `deactivated_at` = `updated_at` = now (UTC); `POST /api/categories/6/reactivate` → `200`, `is_active` true, `deactivated_at` null. Wrong state → `409 {"detail": "Category Accessories is already inactive"}` / `"Category Compute Hardware is already active"`; unknown id → `404`. `DELETE /api/categories/6` → `405`; categories are never hard-deleted. A category can be deactivated while products use it.
@@ -154,6 +154,8 @@ App: http://localhost:5173/catalog/categories · API docs: http://localhost:8000
 | A28 | AC6 | `POST /api/categories/6/reactivate` | 200 | `is_active` true, `deactivated_at` null |
 | A29 | AC8 | repeat A26 | 201 | `category` `{"id":6,"name":"Accessories"}` |
 | A30 | AC6 | `DELETE /api/categories/6` (curl `-X DELETE`) | 405 | `{"detail":"Method Not Allowed"}` |
+| A31 | AC3 | `POST /api/categories` `{"name":"a\u0000b"}` (hidden control character; decision 8) | 422 | `loc` `["body","name"]`, "Name contains invalid characters" |
+| A32 | AC5 | `GET /api/products/999` | 404 | `{"detail":"Product 999 not found"}` |
 
 ### Backend / SQL
 | # | AC | After step | Query | Expected |
@@ -195,6 +197,10 @@ Run `uv run python -m app.seed --reset` first.
 | U12 | AC12 | Categories → "Compute Hardware" → "Deactivate". Products → "+ New product": SKU `TST-NOCAT-01`, Name `No category`, Save | Category shows the placeholder "Select a category"; after Save: "Category is required" under Category, banner "1 field needs fixing", focus on Category, no request sent. Afterwards reactivate "Compute Hardware" |
 | U13 | AC13 | Reload `/catalog/categories`, press Tab from the address bar | Focus visits the 3 stepper links, the 2 toggles, "Products", "Categories", "+ New category", then the table (one stop); visible ring on each |
 | U14 | AC13 | Open the screen in the browser, run the **axe DevTools** extension (the automated check is `vitest-axe` in `npm run test`) | 0 axe violations (4 theme/density combinations, panel open, errors shown) |
+| U15 | AC11 | Open the row "Software", change Name to `Software X` without saving, then click the row "Storage" | The panel shows `Storage` and its own usage line; nothing from Software is left, and nothing was saved |
+| U16 | AC11 | Open "Software", change Name to `Software X` without saving, click "Deactivate", then "Reactivate" | The typed name stays in the field but is not saved: the row still reads "Software" |
+| U17 | AC1 | Products → "+ New product", create a product in Storage, then go to Categories | The Storage row's product count went up by 1 |
+| U18 | AC9 | Make the window about 800 px wide and try the theme and density buttons with the panel open | The panel moves below the table; the page does not scroll sideways |
 
 ## Definition of Done
 - [ ] Migration + API + UI implemented, matching the contract

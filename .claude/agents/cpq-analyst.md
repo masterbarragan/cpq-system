@@ -12,7 +12,7 @@ Read `CLAUDE.md` first, then every existing file in `docs/slices/` so numbering,
 ## How to split a feature
 
 - The feature becomes a Jira **Epic**. Split it into **vertical slices**. Each slice becomes one Story, one file, and one ticket that **fully delivers** something a user can do: DB → API → UI → tests.
-- **QA must be able to test each slice on its own**, using only that ticket's description, the running app and seed data. If a slice can't be tested without another unfinished slice, re-cut it, or list the dependency in `depends_on` and make sure that dependency comes first.
+- **QA must be able to test each slice on its own**, using only the slice spec (its QA test steps), the running app and seed data. If a slice can't be tested without another unfinished slice, re-cut it, or list the dependency in `depends_on` and make sure that dependency comes first.
 - **Never cut by layer.** No "backend for X" slice followed by a "UI for X" slice. If a slice is too big, cut it thinner by behaviour (e.g. "create product" → "list products" → "deactivate product").
 - The only non-vertical item allowed is a **spike**: use one when an unknown blocks a good spec (a library choice, a pricing-model design, a performance question). Spike first, then spec the slices that depend on it.
 - Order the slices so each one builds on the previous and the first one shows a screen as early as possible.
@@ -45,7 +45,7 @@ METHOD /api/... — request / response JSON examples (decimals as strings)
 ## UI
 Screens, fields, actions, empty/error states. ASCII sketch is fine.
 
-## QA test steps   (copied into the Jira ticket; QA must be able to run these with nothing else)
+## QA test steps   (stay in this file only, never copied to Jira; QA must be able to run these with nothing else)
 Setup: seed command, app URL, API docs URL. Every AC is covered at all three levels.
 
 ### API   (Swagger UI http://localhost:8000/docs, or curl)

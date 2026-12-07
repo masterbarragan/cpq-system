@@ -133,6 +133,7 @@ App: http://localhost:5173/catalog · API docs: http://localhost:8000/docs · DB
 | A23 | AC6 | `POST` `{"sku":"SRV-OLD-01","name":"Legacy Tower Server","category_id":1,"is_active":false}` | 201 | `is_active` false, `deactivated_at` = `created_at` |
 | A24 | AC7 | `POST` `{"sku":"TST-XTRA-01","name":"Extra","category_id":1,"list_price":"10.00"}` | 422 | `loc` `["body","list_price"]`, extra field not permitted |
 | A25 | AC2 | `POST` with body `{}` | 422 | 3 errors: `sku`, `name`, `category_id` |
+| A26 | AC4 | `POST` `{"sku":"TST-CTRL-01","name":"a\u0000b","category_id":1}` (hidden control character; decision 6) | 422 | `loc` `["body","name"]`, `msg` "Name contains invalid characters" |
 
 ### Backend / SQL
 | # | AC | After step | Query | Expected |
@@ -171,6 +172,12 @@ Run `uv run python -m app.seed --reset` first.
 | U12 | AC8 | Open `http://localhost:5173/catalog/new` directly, press Escape | Panel opens from the URL; Escape closes it |
 | U13 | AC11 | Stop API, `uv run python -m app.seed --reset --empty`, start API, open `/catalog` | Empty state "No products yet" now has a "+ New product" button; clicking it opens the form. Re-seed with `--reset` afterwards. |
 | U14 | AC8 | Open the screen in the browser and run the **axe DevTools** extension (the automated check is `vitest-axe` in `npm run test`) | axe 0 violations with the form open, with errors shown, in dark and light |
+| U15 | AC8 | On `/catalog`, type `lic` in the search box and click "+ New product" straight away (within a quarter of a second) | The panel opens and **stays** open; the table is filtered to 2 rows; URL `/catalog/new?q=lic` |
+| U16 | AC10 | With the panel open, change the search to `srv` and click "Cancel" straight away | The panel closes and **stays** closed; URL `/catalog?q=srv`. Clear the search afterwards |
+| U17 | AC12 | Click "+ New product", type `SRV-R750` in SKU, select only the first `R`, type `r` | Still `SRV-R750`, and the caret sits right after that `R`, not at the end |
+| U18 | AC10 | DevTools › Network › throttle to "3G" (or slower). Fill in a valid new product, click "Save", and try to type, press Escape and click "Cancel" while it saves | Nothing changes until the save finishes; exactly one `POST`; then the success banner. Turn throttling off |
+| U19 | AC9 | DevTools › Network › "Offline". Fill in a valid product and click "Save" | A red banner says the API is not reachable; what you typed is kept; Save works again once you are back online |
+| U20 | AC8 | Make the window about 800 px wide, then use the theme and density buttons with the panel open | The panel moves below the table; the page does not scroll sideways; readable in dark, light, compact and comfortable |
 
 ## Definition of Done
 - [ ] Migration + API + UI implemented, matching the contract

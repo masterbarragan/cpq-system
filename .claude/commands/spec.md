@@ -8,7 +8,7 @@ Feature idea / slice: $ARGUMENTS
 1. Delegate to the **cpq-analyst** subagent: give it the idea above and tell it to read CLAUDE.md and `docs/slices/` first, then split the feature into vertical slices (plus any spikes).
 2. Once it returns, read every file yourself and check:
    - each `type: story` is a **complete vertical slice** (data + API + UI + tests). Reject any slice cut by layer and send it back.
-   - each story has QA test steps that a QA engineer could run with only the ticket and the running app, **covering all three levels for every AC**:
+   - each story has QA test steps that a QA engineer could run with only the spec and the running app, **covering all three levels for every AC** (they stay in the spec and never go into Jira):
      - **API**: the exact request (method, URL, JSON body, ready to paste into Swagger UI at `http://localhost:8000/docs` or into curl), the expected status code, and the key response fields, including the price breakdown where there is one. Include at least one error case (validation 422 or not found 404).
      - **Backend / SQL**: the exact `SELECT` queries to run against the dev DB (`sqlite3 backend/cpq.db`), and the rows and values expected after the action. This checks persistence: decimals stored exactly, currency set, soft-delete flags, no orphan rows.
      - **UI**: click-by-click steps at an exact URL with seed data, and the exact values expected on screen (formatted prices, the breakdown, empty and error states).
@@ -29,7 +29,7 @@ Feature idea / slice: $ARGUMENTS
 1. Set `status: spec-approved` in each approved file's frontmatter.
 2. In Jira project `PLAY`, following CLAUDE.md → Jira:
    - **Epic**: reuse it if another slice of the same `epic` already has `jira_epic`; otherwise create it.
-   - **Story** for each `type: story`, with the Epic as parent. Description: user story, ACs verbatim, QA test steps under three headings (**API**, **Backend / SQL**, **UI**), Definition of Done, spec path.
+   - **Story** for each `type: story`, with the Epic as parent. Description: user story, ACs verbatim, Definition of Done, spec path. **No "QA test steps" section in the ticket**, not even a pointer.
    - **Spike** (issue type id `10009`) for each `type: spike`, with the Epic as parent. Description: question, timebox, expected output.
    - labels `cpq` and `slice-NNN` on every issue
    - if a file already has `jira:`, **update** that issue instead of creating a duplicate
