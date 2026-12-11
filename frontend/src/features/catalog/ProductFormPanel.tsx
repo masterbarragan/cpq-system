@@ -1,28 +1,13 @@
 import * as stylex from '@stylexjs/stylex';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState, type CompositionEvent } from 'react';
-import {
-  Button as RacButton,
-  FieldError,
-  Form,
-  Input,
-  Label,
-  ListBox,
-  ListBoxItem,
-  Popover,
-  Select,
-  SelectValue,
-  Switch,
-  Text,
-  TextField,
-} from 'react-aria-components';
+import { useEffect, useRef, useState } from 'react';
+import { Form, Switch } from 'react-aria-components';
 import { categoriesKey, useCategories } from '../../api/categories';
 import { useCreateProduct } from '../../api/products';
 import { SubmitError } from '../../api/request';
 import { Button } from '../../components/Button';
 import { FormPanel } from '../../components/form/FormPanel';
 import { NameField } from '../../components/form/NameField';
-import { Req } from '../../components/form/Req';
 import { f } from '../../components/form/formStyles';
 import { useDeferredBlur } from '../../components/form/useDeferredBlur';
 import { useFailureFocus } from '../../components/form/useFailureFocus';
@@ -34,14 +19,13 @@ import {
   firstInvalid,
   mapServerIssues,
   toCreateBody,
-  uppercaseSku,
   validate,
   type FieldErrors,
   type FieldName,
   type FormValues,
 } from './productForm';
-
-const FOCUS_RING = ui.focusRing;
+import { CategoryField } from './CategoryField';
+import { SkuField } from './SkuField';
 
 interface Props {
   /** Cancel, Escape: the page closes the panel and returns focus to "+ New product". */
@@ -82,7 +66,6 @@ export function ProductFormPanel({ onClose, focusSignal = 0 }: Props) {
   const categoryRef = useRef<HTMLButtonElement>(null);
   const activeRef = useRef<HTMLInputElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
-  const composing = useRef(false);
   const inFlight = useRef(false);
   const valuesRef = useRef(values);
   useEffect(() => {
@@ -121,17 +104,6 @@ export function ProductFormPanel({ onClose, focusSignal = 0 }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusTick]);
 
-  /**
-   * React rewrites a controlled input's value (and moves the caret to the end) after the event, even when the
-   * converted text equals the current state and nothing re-renders. So the caret is put back after that, in a microtask.
-   */
-  function restoreCaret(el: HTMLInputElement, caret: number | null) {
-    if (caret === null) return;
-    queueMicrotask(() => {
-      if (el.isConnected) el.setSelectionRange(caret, caret);
-    });
-  }
-
   /** A new action starts: the previous success banner goes, and the edited field's server error with it. */
   function startEntry(field?: FieldName) {
     setSaved(null);
@@ -142,29 +114,6 @@ export function ProductFormPanel({ onClose, focusSignal = 0 }: Props) {
         delete next[field];
         return next;
       });
-    }
-  }
-
-  function changeSku(raw: string) {
-    startEntry('sku');
-    if (composing.current) {
-      setSku(raw); // IME in progress: leave the text alone, convert on compositionend
-      return;
-    }
-    const up = uppercaseSku(raw);
-    if (skuRef.current) restoreCaret(skuRef.current, skuRef.current.selectionStart);
-    setSku(up);
-  }
-
-  function endComposition(e: CompositionEvent<HTMLInputElement>) {
-    composing.current = false;
-    const el = e.currentTarget;
-    const up = uppercaseSku(el.value);
-    if (up !== el.value) {
-      // Order matters: React renders this update in its own microtask, so the caret restore must be queued after it.
-      const caret = el.selectionStart;
-      setSku(up);
-      restoreCaret(el, caret);
     }
   }
 
@@ -241,40 +190,17 @@ export function ProductFormPanel({ onClose, focusSignal = 0 }: Props) {
         }}
         {...stylex.props(f.form)}
       >
-        <TextField
+        <SkuField
           value={sku}
           isReadOnly={pending}
-          onChange={changeSku}
+          onChange={(v) => {
+            startEntry('sku');
+            setSku(v);
+          }}
           onBlur={() => blurs.handleBlur('sku')}
-          isRequired
-          isInvalid={errors.sku !== undefined}
-          validationBehavior="aria"
-          autoComplete="off"
-          data-testid="field-sku"
-          {...stylex.props(f.field)}
-        >
-          <Label data-testid="field-sku-label" {...stylex.props(f.label)}>
-            SKU
-            <Req id="field-sku" />
-          </Label>
-          <Input
-            ref={skuRef}
-            autoCapitalize="characters"
-            spellCheck={false}
-            onCompositionStart={() => {
-              composing.current = true;
-            }}
-            onCompositionEnd={endComposition}
-            data-testid="field-sku-input"
-            {...stylex.props(f.input, f.mono, errors.sku !== undefined && f.invalid, FOCUS_RING)}
-          />
-          <Text slot="description" data-testid="field-sku-hint" {...stylex.props(f.hint)}>
-            A–Z, 0–9 and single hyphens, 3–20 characters
-          </Text>
-          <FieldError data-testid="field-sku-error" {...stylex.props(f.error)}>
-            {errors.sku}
-          </FieldError>
-        </TextField>
+          error={errors.sku}
+          inputRef={skuRef}
+        />
 
         <NameField
           value={name}
@@ -289,88 +215,22 @@ export function ProductFormPanel({ onClose, focusSignal = 0 }: Props) {
           inputRef={nameRef}
         />
 
-        <div data-testid="field-category-group" {...stylex.props(f.field)}>
-          <Select
-            selectedKey={categoryId}
-            onSelectionChange={(key) => {
-              startEntry('category');
-              setChoice(typeof key === 'number' ? key : null);
-            }}
-            onBlur={() => blurs.handleBlur('category')}
-            isRequired
-            isDisabled={pending}
-            isInvalid={errors.category !== undefined}
-            validationBehavior="aria"
-            placeholder={catLoading ? 'Loading categories…' : catFailed ? 'Unavailable' : 'Select a category'}
-            data-testid="field-category"
-            {...stylex.props(f.field)}
-          >
-            <Label data-testid="field-category-label" {...stylex.props(f.label)}>
-              Category
-              <Req id="field-category" />
-            </Label>
-            <RacButton
-              ref={categoryRef}
-              data-testid="field-category-trigger"
-              className={({ isDisabled }) =>
-                stylex.props(f.input, f.trigger, errors.category !== undefined && f.invalid, isDisabled && f.inputDisabled, FOCUS_RING)
-                  .className ?? ''
-              }
-            >
-              <SelectValue data-testid="field-category-value" {...stylex.props(f.triggerValue)} />
-              <span aria-hidden="true" data-testid="field-category-caret">
-                ▾
-              </span>
-            </RacButton>
-            <FieldError data-testid="field-category-error" {...stylex.props(f.error)}>
-              {errors.category}
-            </FieldError>
-            <Popover data-testid="category-popover" {...stylex.props(f.popover)}>
-              <ListBox
-                items={list}
-                aria-label="Category"
-                renderEmptyState={() => (
-                  <div data-testid="category-listbox-empty" {...stylex.props(f.option)}>
-                    {catLoading ? 'Loading categories…' : 'No categories to choose from'}
-                  </div>
-                )}
-                data-testid="category-listbox"
-                {...stylex.props(f.listbox)}
-              >
-                {(c) => (
-                  <ListBoxItem
-                    id={c.id}
-                    textValue={c.name}
-                    data-testid={`category-option-${c.id}`}
-                    className={({ isFocused, isSelected }) =>
-                      stylex.props(f.option, isFocused && f.optionFocused, isSelected && f.optionSelected).className ?? ''
-                    }
-                  >
-                    {c.name}
-                  </ListBoxItem>
-                )}
-              </ListBox>
-            </Popover>
-          </Select>
-          {catLoading && (
-            <p role="status" data-testid="category-loading" {...stylex.props(f.notice)}>
-              Loading categories…
-            </p>
-          )}
-          {catFailed && (
-            <div role="alert" data-testid="category-load-error" {...stylex.props(f.notice, f.noticeError)}>
-              <span data-testid="category-load-error-text">Could not load categories.</span>
-              <Button variant="secondary" size="chip" data-testid="category-retry" onPress={() => void categories.refetch()}>
-                Retry
-              </Button>
-            </div>
-          )}
-          {catEmpty && (
-            <p data-testid="category-empty" {...stylex.props(f.notice)}>
-              There are no categories yet, so a product cannot be saved.
-            </p>
-          )}
-        </div>
+        <CategoryField
+          options={list}
+          selectedId={categoryId}
+          onChange={(id) => {
+            startEntry('category');
+            setChoice(id);
+          }}
+          onBlur={() => blurs.handleBlur('category')}
+          error={errors.category}
+          isDisabled={pending}
+          loading={catLoading}
+          failed={catFailed}
+          empty={catEmpty}
+          onRetry={() => void categories.refetch()}
+          triggerRef={categoryRef}
+        />
 
         <div {...stylex.props(f.field)} data-testid="field-active-group">
           <Switch

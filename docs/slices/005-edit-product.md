@@ -3,7 +3,8 @@ id: 005
 type: story
 epic: Product catalog
 title: Edit a product's SKU, name and category
-status: spec-approved
+status: committed
+approved_on: 2026-12-11
 jira: PLAY-56
 jira_epic: PLAY-51
 depends_on: [001, 002, 004, 007]
@@ -124,6 +125,7 @@ Before A3, note the timestamps: `SELECT created_at, updated_at FROM products WHE
 | A24 | AC9 | `PATCH /api/products/1` `{"name":"Cat6A Patch Cable, 50-pack, blue"}` | 200 | `category` `{"id":6,"name":"Accessories"}` kept |
 | A25 | AC9 | note `updated_at` of product 1, then `PATCH /api/products/1` `{"category_id":6}` | 200 | `category` Accessories; `updated_at` unchanged (no-op) |
 | A26 | AC9 | `POST /api/categories/6/reactivate`, then `PATCH /api/products/2` `{"category_id":6}` | 200, 200 | product 2 `category` `{"id":6,"name":"Accessories"}` |
+| A27 | AC5, AC8 | `PATCH /api/products/5` `{"sku":"NET-SW48-POE","category_id":99}` (two errors at once) | 422 | only `detail[0]` `loc` `["body","category_id"]`, "Unknown category" (the category is checked before SKU uniqueness; the 409 appears once the category is fixed); `SELECT sku, category_id FROM products WHERE id = 5;` unchanged |
 
 ### Backend / SQL
 | # | AC | After step | Query | Expected |
@@ -134,8 +136,8 @@ Before A3, note the timestamps: `SELECT created_at, updated_at FROM products WHE
 | S4 | AC4, AC5 | A8–A11 | `SELECT sku FROM products WHERE id = 5;` and `SELECT sku, COUNT(*) FROM products WHERE sku IN ('UPS-3KVA-RM', 'NET-SW48-POE', 'srv-r740-02', 'SRV-R740-02', 'AB--1') GROUP BY sku ORDER BY sku;` | `SRV-R740-01` and `NET-SW48-POE|1`, `UPS-3KVA-RM|1` (no duplicate, nothing else written) |
 | S5 | AC4 | A12 | `SELECT id, sku, name, category_id, created_at FROM products WHERE id = 5;` and `SELECT COUNT(*) FROM products WHERE sku = 'SRV-R740-01';` | `5|SRV-R740-02|Rack Server R740xd, 2x Xeon Silver, 128 GB|3|<T_created>` and `0` |
 | S6 | AC7 | A14, A15 | `SELECT id, is_active FROM products WHERE id = 5;` and `SELECT COUNT(*) FROM products WHERE id = 50;` | `5|1` and `0` |
-| S7 | AC8 | A16, A17, A20 | `SELECT name, category_id FROM products WHERE id = 5;` | unchanged from S5 (`…R740xd…|3`) |
-| S8 | AC8 | A19 | `SELECT name, length(name) FROM products WHERE id = 5;` | `Rack Server R740|16` |
+| S7 | AC8 | A16, A17 (check before A18) | `SELECT name, category_id FROM products WHERE id = 5;` | unchanged from S5 (`…R740xd…|3`) |
+| S8 | AC8 | A19, A20 | `SELECT name, length(name), category_id FROM products WHERE id = 5;` | `Rack Server R740|16|3` (A20 wrote nothing) |
 | S9 | AC8 | A21 | `SELECT COUNT(*) FROM products WHERE id = 999 OR name = 'Ghost';` | `0` (PATCH never creates) |
 | S10 | AC10 | A22 | `SELECT name, is_active, deactivated_at IS NOT NULL FROM products WHERE id = 4;` | `Edge Compute Node, fanless, gen 2|0|1` |
 | S11 | AC9 | A23–A25 | `SELECT id, category_id, name FROM products WHERE id IN (1, 2) ORDER BY id;` | `1|6|Cat6A Patch Cable, 50-pack, blue`, `2|2|VPN Gateway License, 100 seats` |
@@ -167,6 +169,7 @@ Run `uv run python -m app.seed --reset` first.
 | U13 | AC16 | Open `/catalog/3/edit` in two browser tabs. Tab A: Name `48-Port PoE+ Managed Switch, tab A`, Save. Tab B (not reloaded): Name `48-Port PoE+ Managed Switch, tab B`, Save | Both show "Product NET-SW48-POE updated"; after reloading `/catalog` the row reads "…, tab B" |
 | U14 | AC15 | Open `http://localhost:5173/catalog/999/edit` | Panel shows "Product not found" and "Back to catalog"; clicking it goes to `/catalog` |
 | U15 | AC11 | Open the screen in the browser and run the **axe DevTools** extension (the automated check is `vitest-axe` in `npm run test`) | axe 0 violations with the edit panel open (dark and light), incl. errors shown |
+| U16 | AC15 | Open `http://localhost:5173/catalog/abc/edit` (id is not a number) | Same as U14: "Product not found" and "Back to catalog"; the table is still shown |
 
 ## Definition of Done
 - [ ] Migration + API + UI implemented, matching the contract

@@ -8,7 +8,9 @@ import { StateBlock } from '../../components/StateBlock';
 import { CatalogToolbar } from './CatalogToolbar';
 import { parseCatalogParams, toCatalogParams } from './catalogUrl';
 import { LoadingTable } from './LoadingTable';
+import { parseProductId } from './productForm';
 import { pg } from './pageStyles';
+import { ProductEditPanel } from './ProductEditPanel';
 import { ProductFormPanel } from './ProductFormPanel';
 import { ProductTable } from './ProductTable';
 
@@ -20,6 +22,9 @@ export function CatalogPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const formOpen = useMatch('/catalog/new') !== null;
+  const editMatch = useMatch('/catalog/:id/edit');
+  const editRaw = editMatch?.params.id;
+  const editId = parseProductId(editRaw);
   const newProductButton = useRef<HTMLButtonElement>(null);
   const [focusSku, setFocusSku] = useState(0);
   const [text, setText] = useState(query.q);
@@ -56,9 +61,15 @@ export function CatalogPage() {
     if (formOpen) setFocusSku((n) => n + 1);
     else navigate({ pathname: '/catalog/new', search: location.search });
   }
+  function openEdit(id: number) {
+    // The row already being edited: no second history entry.
+    if (id !== editId) navigate({ pathname: `/catalog/${id}/edit`, search: location.search });
+  }
+  /** Closing returns focus to the row that opened the panel; "+ New product" for the new panel or an unknown id. */
   function closeForm() {
+    const row = editId === null ? null : document.querySelector<HTMLElement>(`[data-product-id="${editId}"]`);
     navigate({ pathname: '/catalog', search: location.search });
-    newProductButton.current?.focus();
+    (row ?? newProductButton.current)?.focus();
   }
 
   const products = useProducts(query);
@@ -118,6 +129,8 @@ export function CatalogPage() {
               busy={products.isFetching}
               onSortChange={(sort, order) => commit({ ...query, sort, order })}
               onNewProduct={openForm}
+              editingId={editMatch !== null ? editId : null}
+              onOpen={openEdit}
               onClearSearch={() => {
                 setText('');
                 committedQ.current = '';
@@ -128,6 +141,7 @@ export function CatalogPage() {
         </Panel>
       </div>
       {formOpen && <ProductFormPanel onClose={closeForm} focusSignal={focusSku} />}
+      {editMatch !== null && <ProductEditPanel key={editRaw} id={editId} onClose={closeForm} />}
     </div>
   );
 }

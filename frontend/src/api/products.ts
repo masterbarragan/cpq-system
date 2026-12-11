@@ -103,3 +103,48 @@ export function useCreateProduct() {
     },
   });
 }
+
+export const productKey = (id: number) => [...productsKey, 'detail', id] as const;
+
+async function getProduct(id: number, signal?: AbortSignal): Promise<Product> {
+  let res: Response;
+  try {
+    res = await fetch(`/api/products/${id}`, { signal, headers: { Accept: 'application/json' } });
+  } catch {
+    throw new ApiError('The API is not reachable.', null);
+  }
+  if (!res.ok) throw new ApiError(`The API answered with status ${res.status}.`, res.status);
+  return (await res.json()) as Product;
+}
+
+/** One product for the edit panel. Always re-read when the panel opens, so the form starts from the stored values. */
+export function useProduct(id: number | null) {
+  return useQuery({
+    queryKey: productKey(id ?? 0),
+    queryFn: ({ signal }) => getProduct(id ?? 0, signal),
+    enabled: id !== null,
+    refetchOnMount: 'always',
+  });
+}
+
+/** Body of PATCH /api/products/{id}: only the changed fields, at least one. */
+export interface ProductUpdate {
+  sku?: string;
+  name?: string;
+  category_id?: number;
+}
+
+/** Saves the changed fields; the open panel gets the stored product, the lists and category counts refresh. */
+export function useUpdateProduct() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: number; body: ProductUpdate }) => sendJson<Product>('PATCH', `/api/products/${id}`, body),
+    networkMode: 'always',
+    onSuccess: (product) => {
+      queryClient.setQueryData(productKey(product.id), product);
+      // Lists only: the detail query was just set from the answer.
+      void queryClient.invalidateQueries({ queryKey: productsKey, predicate: (q) => q.queryKey[1] !== 'detail' });
+      void queryClient.invalidateQueries({ queryKey: categoriesKey });
+    },
+  });
+}

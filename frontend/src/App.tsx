@@ -28,6 +28,7 @@ export function App({ client }: { client?: QueryClient }) {
               <Route element={<CatalogPage />}>
                 <Route index element={null} />
                 <Route path="new" element={null} />
+                <Route path=":id/edit" element={null} />
               </Route>
               <Route path="categories" element={<CategoriesPage />}>
                 <Route index element={null} />

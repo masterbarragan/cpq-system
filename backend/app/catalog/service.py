@@ -5,7 +5,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.catalog.models import Category, Product, utcnow
-from app.catalog.schemas import CategoryCreate, CategoryUpdate, ProductCreate
+from app.catalog.schemas import CategoryCreate, CategoryUpdate, ProductCreate, ProductUpdate
 
 LIKE_ESCAPE = "\\"
 
@@ -289,6 +289,46 @@ def get_product(session: Session, product_id: int) -> Product:
     product = session.get(Product, product_id) if _in_int4(product_id) else None
     if product is None:
         raise ProductNotFoundError(product_id)
+    return product
+
+
+def update_product(session: Session, product_id: int, data: ProductUpdate) -> Product:
+    """Partial update. Writes (and bumps updated_at) only when a value actually changes."""
+    product = get_product(session, product_id)
+    sent = data.model_fields_set
+    new_category: Category | None = None
+    if "category_id" in sent and data.category_id != product.category_id:
+        new_category = (
+            session.get(Category, data.category_id) if _in_int4(data.category_id) else None
+        )
+        if new_category is None:
+            raise UnknownCategoryError
+        if not new_category.is_active:
+            raise InactiveCategoryError
+    sku_changed = "sku" in sent and data.sku != product.sku
+    if sku_changed:
+        clash = session.scalar(
+            select(Product.id).where(Product.sku == data.sku, Product.id != product.id)
+        )
+        if clash is not None:
+            raise DuplicateSkuError(data.sku)
+    name_changed = "name" in sent and data.name != product.name
+    if not (sku_changed or name_changed or new_category is not None):
+        return product  # no-op: nothing to write
+    if sku_changed:
+        product.sku = data.sku
+    if name_changed:
+        product.name = data.name
+    if new_category is not None:
+        product.category = new_category
+    product.updated_at = utcnow()
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        if _is_sku_violation(exc):
+            raise DuplicateSkuError(data.sku) from exc
+        raise
     return product
 
 

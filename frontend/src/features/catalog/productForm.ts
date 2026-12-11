@@ -1,5 +1,5 @@
 import type { Category } from '../../api/categories';
-import type { FieldIssue, ProductCreate } from '../../api/products';
+import type { FieldIssue, Product, ProductCreate, ProductUpdate } from '../../api/products';
 import { NAME_INVALID_MESSAGE, NAME_REQUIRED_MESSAGE, nameTooLongMessage, trimmedName, validateName } from '../../components/form/nameRules';
 import { countErrors, fieldsNeedFixing, mapIssues, type MappedIssues } from '../../components/form/serverIssues';
 
@@ -73,4 +73,21 @@ export function mapServerIssues(issues: readonly FieldIssue[]): MappedIssues<Fie
 export const DEFAULT_CATEGORY_ID = 1;
 export function defaultCategoryId(categories: readonly Category[]): number | null {
   return categories.some((c) => c.id === DEFAULT_CATEGORY_ID) ? DEFAULT_CATEGORY_ID : null;
+}
+
+/** The id in `/catalog/:id/edit`: a positive integer, else null (the panel then shows "Product not found"). */
+export function parseProductId(raw: string | undefined): number | null {
+  return raw !== undefined && /^[1-9]\d*$/.test(raw) ? Number(raw) : null;
+}
+
+/**
+ * Only the fields that differ from the stored product (slice 005 AC12). The name is compared trimmed, like the API.
+ * An empty object means "nothing to save".
+ */
+export function changedFields(values: Pick<FormValues, 'sku' | 'name' | 'categoryId'>, stored: Product): ProductUpdate {
+  const body: ProductUpdate = {};
+  if (values.sku !== stored.sku) body.sku = values.sku;
+  if (trimmedName(values.name) !== stored.name) body.name = trimmedName(values.name);
+  if (values.categoryId !== null && values.categoryId !== stored.category.id) body.category_id = values.categoryId;
+  return body;
 }

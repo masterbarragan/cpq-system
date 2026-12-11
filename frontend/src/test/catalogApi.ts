@@ -50,6 +50,8 @@ interface Options {
   onPost?: Handler;
   /** Overrides any /api/categories request (list, one, create, rename, status change); undefined falls through. */
   onCategory?: (call: CategoryCall) => Response | Promise<Response> | undefined;
+  /** Overrides any /api/products/{id} request (read one, update); undefined falls through to the stateful default. */
+  onProduct?: (call: CategoryCall) => Response | Promise<Response> | undefined;
   rows?: typeof SEED;
 }
 
@@ -68,6 +70,10 @@ const NAME_MAX = 60;
 export function mockCatalogApi(options: Options = {}) {
   const rows = (options.rows ?? SEED).map((r) => [...r] as (typeof SEED)[number]);
   const posts: Array<Record<string, unknown>> = [];
+  const patches: Array<{ id: number; body: Record<string, unknown> }> = [];
+  // Product ids are stable: a row keeps its id when its SKU (and so its place in the list) changes.
+  const rowIds = new Map(rows.map((r, i) => [r, i + 1]));
+  const SKU_RE = /^(?=.{3,20}$)[A-Z0-9]+(?:-[A-Z0-9]+)*$/;
   const categoryCalls: CategoryCall[] = [];
   let categoryFailures = options.categoryFailures ?? 0;
   let clock = 0;
@@ -159,9 +165,62 @@ export function mockCatalogApi(options: Options = {}) {
     return textDetail(405, 'Method Not Allowed');
   }
 
+  const productView = (row: (typeof SEED)[number]): Product => {
+    const cat = cats.find((c) => c.name === row[2]);
+    return {
+      id: rowIds.get(row) ?? 0,
+      sku: row[0],
+      name: row[1],
+      category: { id: cat?.id ?? 0, name: row[2] },
+      is_active: row[3],
+      created_at: '2026-11-23T09:00:00Z',
+      updated_at: '2026-11-23T09:00:00Z',
+      deactivated_at: row[3] ? null : '2026-11-23T09:00:00Z',
+    };
+  };
+
+  async function productApi(url: URL, init?: RequestInit): Promise<Response> {
+    const method = init?.method ?? 'GET';
+    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
+    const forced = await options.onProduct?.({ method, path: url.pathname + url.search, body });
+    if (forced) return forced;
+    const idText = url.pathname.split('/')[3] ?? '';
+    const row = rows.find((r) => String(rowIds.get(r)) === idText);
+    if (!row) return textDetail(404, `Product ${idText} not found`);
+    if (method === 'GET') return json(productView(row));
+    if (method !== 'PATCH' || body === null) return textDetail(405, 'Method Not Allowed');
+    patches.push({ id: rowIds.get(row) ?? 0, body });
+    if (Object.keys(body).length === 0) return detail(422, { loc: ['body'], msg: 'At least one field is required', type: 'value_error' });
+    const bad = Object.keys(body).find((k) => !['sku', 'name', 'category_id'].includes(k));
+    if (bad) return detail(422, issue(bad, 'Extra inputs are not permitted', 'extra_forbidden'));
+    const next = [...row] as (typeof SEED)[number];
+    if (body.sku !== undefined) {
+      if (!SKU_RE.test(String(body.sku))) return detail(422, issue('sku', 'SKU must be 3–20 characters: A–Z, 0–9, hyphens only between groups'));
+      if (rows.some((r) => r !== row && r[0] === body.sku)) return detail(409, issue('sku', `SKU ${String(body.sku)} already exists`, 'duplicate'));
+      next[0] = String(body.sku);
+    }
+    if (body.name !== undefined) {
+      const name = String(body.name).trim();
+      if (name === '') return detail(422, issue('name', 'Name is required'));
+      if ([...name].length > 120) return detail(422, issue('name', 'At most 120 characters'));
+      next[1] = name;
+    }
+    if (body.category_id !== undefined) {
+      const cat = cats.find((c) => c.id === body.category_id);
+      if (!cat) return detail(422, issue('category_id', 'Unknown category'));
+      if (!cat.active && cat.name !== row[2]) return detail(422, issue('category_id', 'Category is inactive'));
+      next[2] = cat.name;
+    }
+    row[0] = next[0];
+    row[1] = next[1];
+    row[2] = next[2];
+    return json(productView(row));
+  }
+
   const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost');
     if (url.pathname.startsWith('/api/categories')) return categoryApi(url, init);
+    if (/^\/api\/products\/[^/]+$/.test(url.pathname)) return productApi(url, init);
     if (init?.method === 'POST') {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       posts.push(body);
@@ -170,7 +229,9 @@ export function mockCatalogApi(options: Options = {}) {
       const category = cats.find((c) => c.id === body.category_id);
       if (category && !category.active) return detail(422, issue('category_id', 'Category is inactive'));
       const categoryName = category?.name ?? 'Hardware';
-      rows.push([String(body.sku), String(body.name), categoryName, body.is_active === true]);
+      const made: (typeof SEED)[number] = [String(body.sku), String(body.name), categoryName, body.is_active === true];
+      rows.push(made);
+      rowIds.set(made, rows.length);
       const created: Product = {
         id: rows.length,
         sku: String(body.sku),
@@ -193,13 +254,14 @@ export function mockCatalogApi(options: Options = {}) {
       })
       .sort((a, b) => (a[0] < b[0] ? -1 : 1));
     const list = productList(sorted);
-    list.items.forEach((p) => {
+    list.items.forEach((p, i) => {
       p.category.id = cats.find((c) => c.name === p.category.name)?.id ?? p.category.id;
+      p.id = rowIds.get(sorted[i] as (typeof SEED)[number]) ?? p.id;
     });
     return json(list);
   });
   vi.stubGlobal('fetch', fn);
-  return { fn, posts, rows, categoryCalls, cats };
+  return { fn, posts, patches, rows, categoryCalls, cats };
 }
 
 export const postCalls = (fn: ReturnType<typeof vi.fn>) =>
@@ -207,3 +269,7 @@ export const postCalls = (fn: ReturnType<typeof vi.fn>) =>
 
 /** Requests that change categories (POST / PATCH), in order. */
 export const categoryWrites = (calls: readonly CategoryCall[]) => calls.filter((c) => c.method !== 'GET');
+
+/** PATCH requests to /api/products/{id}, in order. */
+export const patchCalls = (fn: ReturnType<typeof vi.fn>) =>
+  fn.mock.calls.filter((c) => (c[1] as RequestInit | undefined)?.method === 'PATCH' && /^\/api\/products\//.test(String(c[0])));

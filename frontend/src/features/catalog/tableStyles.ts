@@ -49,6 +49,7 @@ export const t = stylex.create({
   // The row whose edit panel is open: tint, a bar on its first cell and a bolder name (not colour alone).
   tdEditing: { backgroundColor: color.rowHover },
   tdEditingFirst: { boxShadow: `inset ${space.s3} 0 0 ${color.accent}`, fontWeight: type.wBold },
+  tdEditingText: { color: color.accentText },
   cSku: { fontFamily: font.mono, fontVariantNumeric: 'tabular-nums', fontSize: density.cellSize },
   cName: { fontWeight: type.wMedium },
   cCat: { color: color.textMuted },

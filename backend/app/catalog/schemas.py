@@ -10,6 +10,7 @@ from pydantic import (
     StrictInt,
     StrictStr,
     field_validator,
+    model_validator,
 )
 from pydantic_core import PydanticCustomError
 
@@ -154,6 +155,46 @@ class ProductCreate(BaseModel):
         if len(value) > NAME_MAX_LENGTH:
             raise PydanticCustomError("value_error", NAME_TOO_LONG_MESSAGE)
         return value
+
+
+class ProductUpdate(BaseModel):
+    """Body of PATCH /api/products/{id}. All fields optional, at least one; unknown fields
+    (is_active, id...) are rejected. The API never transforms the SKU."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={"examples": [{"name": "Rack Server R740xd", "category_id": 4}]},
+    )
+
+    # Default None means "not sent"; an explicit null fails the strict type.
+    sku: StrictStr = Field(default=None, description="3-20 chars, A-Z 0-9, single hyphens.")  # type: ignore[assignment]
+    name: StrictStr = Field(default=None, description="Trimmed; 1-120 characters.")  # type: ignore[assignment]
+    category_id: StrictInt = Field(default=None)  # type: ignore[assignment]
+
+    @field_validator("sku")
+    @classmethod
+    def _check_sku(cls, value: str) -> str:
+        if not is_valid_sku(value):
+            raise PydanticCustomError("value_error", SKU_MESSAGE)
+        return value
+
+    @field_validator("name")
+    @classmethod
+    def _check_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise PydanticCustomError("value_error", NAME_REQUIRED_MESSAGE)
+        if has_invalid_name_chars(value):
+            raise PydanticCustomError("value_error", NAME_INVALID_MESSAGE)
+        if len(value) > NAME_MAX_LENGTH:
+            raise PydanticCustomError("value_error", NAME_TOO_LONG_MESSAGE)
+        return value
+
+    @model_validator(mode="after")
+    def _at_least_one(self) -> "ProductUpdate":
+        if not self.model_fields_set:
+            raise PydanticCustomError("value_error", "At least one field is required")
+        return self
 
 
 class ErrorItem(BaseModel):

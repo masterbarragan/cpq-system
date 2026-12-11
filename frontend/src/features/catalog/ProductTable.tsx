@@ -27,17 +27,35 @@ interface Props {
   onSortChange: (sort: ProductSort, order: SortOrder) => void;
   onClearSearch: () => void;
   onNewProduct: () => void;
+  /** The product whose edit panel is open: its row is marked. */
+  editingId?: number | null;
+  /** Click or Enter on a row: open its edit panel. */
+  onOpen: (id: number) => void;
   /** True while a new query is loading and the previous rows are still shown. */
   busy?: boolean;
 }
 
 /** Product table (style guide 4.3). Sorting is requested from the API, rows are never re-ordered here. */
-export function ProductTable({ products, query, onSortChange, onClearSearch, onNewProduct, busy = false }: Props) {
+export function ProductTable({ products, query, onSortChange, onClearSearch, onNewProduct, onOpen, editingId = null, busy = false }: Props) {
   // RAC's Table does not forward aria-busy to the <table>, so set it on the element directly.
   const tableRef = useRef<HTMLTableElement>(null);
   useEffect(() => {
     tableRef.current?.setAttribute('aria-busy', String(busy));
   }, [busy]);
+  // RAC does not forward aria-* to rows, so the edited row is exposed as current on the element directly, and again
+  // when RAC rebuilds the rows (new data, sorting).
+  useEffect(() => {
+    const table = tableRef.current;
+    if (!table) return;
+    const apply = () => {
+      table.querySelectorAll('[aria-current]').forEach((el) => el.removeAttribute('aria-current'));
+      if (editingId !== null) table.querySelector(`[data-product-id="${editingId}"]`)?.setAttribute('aria-current', 'true');
+    };
+    apply();
+    const observer = new MutationObserver(apply);
+    observer.observe(table, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [editingId]);
   const hasSearch = query.q.trim() !== '';
   const hasFilters = hasSearch || query.status !== 'all';
   return (
@@ -45,6 +63,7 @@ export function ProductTable({ products, query, onSortChange, onClearSearch, onN
       aria-label="Products"
       ref={tableRef}
       data-testid="product-table"
+      onRowAction={(key) => onOpen(Number(key))}
       sortDescriptor={{ column: query.sort, direction: query.order === 'asc' ? 'ascending' : 'descending' }}
       onSortChange={(d) => {
         const sort = COLUMNS.find((c) => c.id === d.column)?.id;
@@ -76,6 +95,7 @@ export function ProductTable({ products, query, onSortChange, onClearSearch, onN
       </TableHeader>
       <TableBody
         items={products}
+        dependencies={[editingId]}
         renderEmptyState={() =>
           hasFilters ? (
             <StateBlock
@@ -100,22 +120,28 @@ export function ProductTable({ products, query, onSortChange, onClearSearch, onN
           )
         }
       >
-        {(p) => (
-          <Row id={p.id} data-testid={`product-row-${p.sku}`} {...stylex.props(rowMarker, t.tr, ui.focusRingInset)}>
-            <Cell data-testid={`product-cell-${p.sku}-sku`} {...stylex.props(t.td, t.cSku, ui.focusRingInset)}>
-              {p.sku}
-            </Cell>
-            <Cell data-testid={`product-cell-${p.sku}-name`} {...stylex.props(t.td, t.cName, ui.focusRingInset)}>
-              <span title={p.name}>{p.name}</span>
-            </Cell>
-            <Cell data-testid={`product-cell-${p.sku}-category`} {...stylex.props(t.td, t.cCat, ui.focusRingInset)}>
-              {p.category.name}
-            </Cell>
-            <Cell data-testid={`product-cell-${p.sku}-status`} {...stylex.props(t.td, ui.focusRingInset)}>
-              <StatusBadge active={p.is_active} />
-            </Cell>
-          </Row>
-        )}
+        {(p) => {
+          const editing = p.id === editingId;
+          return (
+            <Row id={p.id} data-testid={`product-row-${p.sku}`} data-product-id={p.id} {...stylex.props(rowMarker, t.tr, ui.focusRingInset)}>
+              <Cell
+                data-testid={`product-cell-${p.sku}-sku`}
+                {...stylex.props(t.td, t.cSku, editing && t.tdEditing, editing && t.tdEditingFirst, editing && t.tdEditingText, ui.focusRingInset)}
+              >
+                {p.sku}
+              </Cell>
+              <Cell data-testid={`product-cell-${p.sku}-name`} {...stylex.props(t.td, t.cName, editing && t.tdEditing, ui.focusRingInset)}>
+                <span title={p.name}>{p.name}</span>
+              </Cell>
+              <Cell data-testid={`product-cell-${p.sku}-category`} {...stylex.props(t.td, t.cCat, editing && t.tdEditing, ui.focusRingInset)}>
+                {p.category.name}
+              </Cell>
+              <Cell data-testid={`product-cell-${p.sku}-status`} {...stylex.props(t.td, editing && t.tdEditing, ui.focusRingInset)}>
+                <StatusBadge active={p.is_active} />
+              </Cell>
+            </Row>
+          );
+        }}
       </TableBody>
     </Table>
   );

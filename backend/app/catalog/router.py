@@ -23,6 +23,7 @@ from app.catalog.schemas import (
     ProductCreate,
     ProductList,
     ProductOut,
+    ProductUpdate,
 )
 from app.catalog.service import SortField, SortOrder, StatusFilter
 from app.db import get_session
@@ -157,6 +158,61 @@ def create_product(payload: ProductCreate, session: SessionDep, response: Respon
         ) from None
     response.headers["Location"] = f"/api/products/{product.id}"
     return ProductOut.model_validate(product)
+
+
+@router.patch(
+    "/{product_id}",
+    response_model=ProductOut,
+    responses={
+        404: {
+            "model": MessageResponse,
+            "description": "No product with this id.",
+            "content": {"application/json": {"example": {"detail": "Product 999 not found"}}},
+        },
+        409: {
+            "model": ErrorResponse,
+            "description": "SKU belongs to another product (active or inactive).",
+            "content": {
+                "application/json": {
+                    "example": {
+                        "detail": [
+                            {
+                                "loc": ["body", "sku"],
+                                "msg": "SKU UPS-3KVA-RM already exists",
+                                "type": "duplicate",
+                            }
+                        ]
+                    }
+                }
+            },
+        },
+        422: {
+            "model": ErrorResponse,
+            "description": "Validation errors (same rules as create), empty body, unknown "
+            'fields, "Unknown category", or "Category is inactive" (unless it is the '
+            "product's current category).",
+        },
+    },
+)
+def update_product(product_id: int, payload: ProductUpdate, session: SessionDep) -> ProductOut:
+    """Partial update of sku, name and category. A PATCH that changes nothing is a no-op
+    (200, nothing written). Last save wins."""
+
+    def error(status: int, field: str, msg: str, kind: str) -> HTTPException:
+        return HTTPException(
+            status_code=status, detail=[{"loc": ["body", field], "msg": msg, "type": kind}]
+        )
+
+    try:
+        return ProductOut.model_validate(service.update_product(session, product_id, payload))
+    except service.ProductNotFoundError:
+        raise HTTPException(status_code=404, detail=product_not_found_message(product_id)) from None
+    except service.UnknownCategoryError:
+        raise error(422, "category_id", UNKNOWN_CATEGORY_MESSAGE, "value_error") from None
+    except service.InactiveCategoryError:
+        raise error(422, "category_id", INACTIVE_CATEGORY_MESSAGE, "value_error") from None
+    except service.DuplicateSkuError as exc:
+        raise error(409, "sku", duplicate_sku_message(exc.sku), "duplicate") from None
 
 
 def _category_out(row: service.CategoryRow) -> CategoryOut:
