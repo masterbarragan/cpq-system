@@ -184,10 +184,16 @@ export function mockCatalogApi(options: Options = {}) {
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
     const forced = await options.onProduct?.({ method, path: url.pathname + url.search, body });
     if (forced) return forced;
-    const idText = url.pathname.split('/')[3] ?? '';
+    const [, , , idText = '', action] = url.pathname.split('/');
     const row = rows.find((r) => String(rowIds.get(r)) === idText);
     if (!row) return textDetail(404, `Product ${idText} not found`);
     if (method === 'GET') return json(productView(row));
+    if (method === 'POST' && (action === 'deactivate' || action === 'reactivate')) {
+      const activate = action === 'reactivate';
+      if (row[3] === activate) return textDetail(409, `Product ${row[0]} is already ${activate ? 'active' : 'inactive'}`);
+      row[3] = activate;
+      return json({ ...productView(row), updated_at: stamp(), deactivated_at: activate ? null : stamp() });
+    }
     if (method !== 'PATCH' || body === null) return textDetail(405, 'Method Not Allowed');
     patches.push({ id: rowIds.get(row) ?? 0, body });
     if (Object.keys(body).length === 0) return detail(422, { loc: ['body'], msg: 'At least one field is required', type: 'value_error' });
@@ -220,7 +226,7 @@ export function mockCatalogApi(options: Options = {}) {
   const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost');
     if (url.pathname.startsWith('/api/categories')) return categoryApi(url, init);
-    if (/^\/api\/products\/[^/]+$/.test(url.pathname)) return productApi(url, init);
+    if (/^\/api\/products\/[^/]+(\/(de|re)activate)?$/.test(url.pathname)) return productApi(url, init);
     if (init?.method === 'POST') {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       posts.push(body);
@@ -273,3 +279,7 @@ export const categoryWrites = (calls: readonly CategoryCall[]) => calls.filter((
 /** PATCH requests to /api/products/{id}, in order. */
 export const patchCalls = (fn: ReturnType<typeof vi.fn>) =>
   fn.mock.calls.filter((c) => (c[1] as RequestInit | undefined)?.method === 'PATCH' && /^\/api\/products\//.test(String(c[0])));
+
+/** POST /api/products/{id}/deactivate|reactivate requests, in order. */
+export const statusCalls = (fn: ReturnType<typeof vi.fn>) =>
+  fn.mock.calls.filter((c) => (c[1] as RequestInit | undefined)?.method === 'POST' && /^\/api\/products\/\d+\/(de|re)activate$/.test(String(c[0])));

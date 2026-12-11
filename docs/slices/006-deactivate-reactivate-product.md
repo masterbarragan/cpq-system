@@ -3,7 +3,8 @@ id: 006
 type: story
 epic: Product catalog
 title: Deactivate and reactivate a product (soft delete)
-status: spec-approved
+status: committed
+approved_on: 2026-12-11
 jira: PLAY-57
 jira_epic: PLAY-51
 depends_on: [001, 002, 005]
@@ -138,6 +139,7 @@ Run `uv run python -m app.seed --reset` first.
 | U8 | AC11 | Open `http://localhost:5173/catalog/3/edit` (`NET-SW48-POE`, Active). Without closing it, in Swagger call `POST /api/products/3/deactivate`. Back in the app (no reload) click "Deactivate", then confirm | Error banner "Product NET-SW48-POE is already inactive"; the panel refreshes and shows "Inactive" with a "Reactivate" button |
 | U9 | AC12, AC5 | On `/catalog`, look at every row and right-click a row; open any edit panel | No status or delete control in the table; the only status action is the panel's "Deactivate"/"Reactivate"; no "Delete" anywhere |
 | U10 | AC7 | Open the screen in the browser and run the **axe DevTools** extension (the automated check is `vitest-axe` in `npm run test`) | axe 0 violations with the dialog open, in all 4 theme/density combinations |
+| U11 | AC9 | Open `http://localhost:5173/catalog/2/edit` (`LIC-VPN-100`), change Name to `VPN Gateway License, 100 seats, draft` without saving, click "Deactivate" and confirm | Banner "Product LIC-VPN-100 deactivated"; Name still shows the unsaved `…, draft` text and "Save" is still enabled; the table row keeps the old name (nothing was saved). Then click "Reactivate" and "Cancel" |
 
 ## Definition of Done
 - [ ] Migration + API + UI implemented, matching the contract

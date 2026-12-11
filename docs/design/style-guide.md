@@ -120,13 +120,14 @@ All values exact. "Default" column = dark theme / compact density.
 | `badgeNeutralText` | `#C9D3E6` | `#33425C` | Inactive badge text |
 | `tooltipBg` | `#EEF3FB` | `#0F1B33` | tooltip bg (inverse of theme) |
 | `tooltipText` | `#0B1220` | `#EEF3FB` | tooltip text |
+| `overlay` (slice 006) | `rgba(2, 6, 14, 0.72)` | `rgba(15, 27, 51, 0.55)` | modal scrim behind a dialog (4.13) |
 | `panelShadow` | `none` | `0 1px 2px rgba(15, 27, 51, 0.08), 0 6px 18px rgba(15, 27, 51, 0.06)` | panels, popovers |
 | `colorScheme` | `dark` | `light` | `color-scheme` on root |
 
 Use rules:
 - Panel/tile/popover outlines: `border`. Row and nav dividers: `divider`. **Form control outlines (input, select trigger, search field, secondary and chip/surface button): `borderControl`.** Stepper "later" ring is decorative-with-text, keeps `border`.
 - Never use `accent` as text colour on `surface`/`bg` in the light theme beyond what the pairs below allow; use `accentText`.
-- Success / warning pairs and `overlay` are not defined yet (see section 6).
+- Success / warning pairs are not defined yet (see section 6). `overlay` is the modal scrim (4.13); it is never used as a text or border colour.
 
 Verified contrast pairs (dark / light), ratios from the spike:
 
@@ -146,6 +147,10 @@ Verified contrast pairs (dark / light), ratios from the spike:
 | errorBorder vs surface (non-text) | 3 | 6.78 | 5.68 |
 | accent fill vs surface (non-text) | 3 | 6.99 | 6.15 |
 | borderControl vs surface (non-text) | 3 | 3.50 | 3.94 |
+| dialog edge vs dimmed page (non-text, 4.13): dark = `borderControl` vs `bg` under `overlay`; light = `surface` vs `bg` under `overlay` | 3 | 4.14 | 4.27 |
+| text on dialog `surface` (same pair as panels) | 4.5 | 15.10 | 17.14 |
+
+`overlay` over `bg`: dark gives about `#050913` (the scrim is nearly black, so `surface` alone is only 1.18 against it; the dialog edge is therefore the 1px `borderControl` outline); light gives about `#727B8C`, where the white dialog is 4.27 against it. Ratios computed from the sRGB relative luminance of the composited colour.
 
 Re-check any new pair before using it; add it to this table.
 
@@ -238,6 +243,7 @@ The spike left about 68 numeric literals. Add a `size` group to `tokens.stylex.t
 | `size.iconBox` | 48px | empty-state icon box |
 | `size.searchWidth` | 200px | toolbar search |
 | `size.formPanel` | 320px | side form panel |
+| `size.dialogWidth` (slice 006) | 400px | confirmation dialog width (4.13) |
 | `size.currencyField` | 92px | currency select column |
 | `size.listboxMax` | 240px | select list max height |
 | `size.emptyTextMax` | 360px | empty-state text max width |
@@ -363,7 +369,7 @@ RAC `Form` (`validationBehavior="aria"`) + `TextField` / `Select` / `Switch`, ou
 - **422 mapping:** map FastAPI `detail[].loc` (last element = field name) to the same per-field error slots (`errors[field] = msg`), show the banner, focus the first invalid field. Unmapped errors go in the banner text. Never swallow a 422.
 - Select: RAC `Select` + `Popover` + `ListBox`; trigger styled like an input (with `▾` glyph, `aria-hidden`); popover `surface`, 1px `border`, `radius.control`, `panelShadow`, `min-width: var(--trigger-width)`; option hover/focus `rowHover`, selected `accentText` 700.
 - Switch: RAC `Switch` (native `role=switch`); track 44x24 pill; on = `accent` fill, thumb `onAccent`; off = `bg` fill, 1px `textMuted` border (use `borderControl` once tokenised), thumb `textMuted`; focus = `focusRingOn` on the track when `isFocusVisible`.
-- Actions row: right-aligned, secondary "Cancel" then primary "Save", size `field`.
+- Actions row: right-aligned, secondary "Cancel" then primary "Save", size `field`. Edit panels with a status action (categories, products) split it: the secondary "Deactivate" / "Reactivate" on the left (`data-testid` `deactivate` / `reactivate`, never destructive-styled), the Cancel + Save group (`form-actions-main`) on the right. Deactivating a product asks for confirmation (4.13); reactivating does not.
 - Test ids: `field-<name>`, `field-<name>-error`, `error-banner`, `saved-banner`, `form-save`, `form-cancel`.
 - **Shared form kit** (`components/form/`, used by the product and category forms; the product edit form of slice 005 builds on it): `FormPanel` (panel shell, title, one always-mounted `role="status"` region, error banner, Escape to close), `NameField`, `useDeferredBlur` (blur errors wait until the pointer is released), `useFailureFocus` (focus returns to the first invalid field or where the user was), `nameRules`, `serverIssues` (409/422 mapping, "N fields need fixing"). Behaviour every form keeps: fields read-only and Cancel/Escape disabled while a request is pending, no double submit, `networkMode: 'always'` on mutations, the banner clears when the next action starts, a server error clears when its field is edited. Server errors come in two shapes: `detail[]` (fields) and a string `detail` (wrong state, not found), shown in the banner.
 
@@ -396,6 +402,19 @@ Secondary navigation inside one workflow step (slice 007: Catalog has "Products"
 - Test ids: `catalog-nav`, `nav-products`, `nav-categories`.
 - Do: use it for 2-4 sibling screens of one step. Don't: use it as a second stepper, or for in-page tabs that switch content without a route.
 
+### 4.13 Confirmation dialog
+
+For a reversible but consequential action (slice 006: deactivating a product). Component: `components/ConfirmDialog.tsx`.
+
+- RAC `ModalOverlay` + `Modal` + `Dialog` with `role="alertdialog"`, `aria-labelledby` its H2 and `aria-describedby` the sentence. `isDismissable={false}`: the scrim does nothing; Escape and "Cancel" both cancel. RAC traps focus and restores it to the opener when the dialog closes.
+- Scrim: `overlay` token, fixed, full viewport, content centred. Dialog: `ui.panel` look (4.1: `surface`, `radius.panel`, `panelShadow`) plus a 1px `borderControl` outline so its edge reads against the scrim in the dark theme (contrast in 3.1). Width `size.dialogWidth` (400px), at most the viewport minus `space.s24`. Padding `s20`, gap `s12`.
+- Content: H2 `type.h2` 800 (title names the thing: "Deactivate SRV-R740-01?"), one sentence in `textMuted` `type.body` saying the consequence and how to undo it. No icon, no red.
+- Buttons, right-aligned, size `field`: "Cancel" secondary with `autoFocus` (the safe choice takes focus), then the action as `primary` named after the action ("Deactivate", not "OK"). Focus ring as everywhere (`ui.focusRing`).
+- Reserve it for actions that change what users see; reversible ones with no wider effect (reactivate) act at once.
+- Test ids: `confirm-overlay`, `confirm-dialog`, `confirm-title`, `confirm-text`, `confirm-actions`, `confirm-cancel`, `confirm-ok`.
+- After the action succeeds the opener (now with the other label) receives focus, because the pending button was disabled when RAC tried to restore it.
+- Do: one confirmation per action, title with the identifier. Don't: dismiss on scrim click, stack dialogs, use it for errors (those use the `role="alert"` banner, 4.8).
+
 ## 5. Accessibility checklist (per screen)
 
 Run for every new screen, in both themes and both densities; record results in the slice's UAT file.
@@ -426,7 +445,7 @@ Run for every new screen, in both themes and both densities; record results in t
 5. **StyleX friction:** manual dev CSS wiring (2.2); theme classes must be on `<html>` (2.5); no attribute selectors (use RAC render props); tokens are static literals so derived shades are written out per theme; parent-state needs `defaultMarker` + `when.ancestor`.
 6. **Light-theme and comfortable density are derived**, so keep an eye on them for each new component; the switch off-state border uses `textMuted` (should move to `borderControl`).
 7. **Deviations from the artboard accepted at approval:** page grows with content (not a fixed frame); full-width row hover (not rounded); RAC `Select` popover (new design, not in the mockup); `Switch` instead of an `aria-pressed` button; dotted underline only where precision is hidden; 24 px minimum on value rows.
-8. **Not designed yet:** loading and error states (4.10 / 4.11 are proposals), success/warning colour pairs, `overlay`/modal scrim, disabled-button contrast, narrow/mobile layout (spike verified 1280 px wide), pagination control, toast pattern, `ghost` button visuals.
+8. **Modal scrim designed in slice 006 (4.13).** **Not designed yet:** loading and error states (4.10 / 4.11 are proposals), success/warning colour pairs, disabled-button contrast, narrow/mobile layout (spike verified 1280 px wide), pagination control, toast pattern, `ghost` button visuals.
 9. **Bundle:** about 140 kB gzip JS (mostly `react-aria-components`), CSS about 4 kB gzip, fonts about 100 kB. No size budget applies. Import RAC components by name so they tree-shake.
 10. **Spike prototype used pre-formatted strings** and local sort; the real app formats with `Intl.NumberFormat` from API values and sorts on the server.
 11. **TanStack Table** is not needed for MVP; consider only for column visibility/resizing, grouping or virtualization.

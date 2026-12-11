@@ -142,6 +142,15 @@ class CategoryStateError(Exception):
         self.state = state
 
 
+class ProductStateError(Exception):
+    """Deactivate on an inactive product, or reactivate on an active one."""
+
+    def __init__(self, sku: str, state: str) -> None:
+        super().__init__(sku, state)
+        self.sku = sku
+        self.state = state
+
+
 def _in_int4(value: int) -> bool:
     return 1 <= value <= MAX_INT4
 
@@ -289,6 +298,28 @@ def get_product(session: Session, product_id: int) -> Product:
     product = session.get(Product, product_id) if _in_int4(product_id) else None
     if product is None:
         raise ProductNotFoundError(product_id)
+    return product
+
+
+def set_product_active(session: Session, product_id: int, active: bool) -> Product:
+    """Deactivate / reactivate. The UPDATE repeats the state check, so of two simultaneous
+    requests only one succeeds and the other gets the wrong-state error."""
+    product = get_product(session, product_id)
+    sku = product.sku
+    wrong_state = ProductStateError(sku, "active" if active else "inactive")
+    if product.is_active == active:
+        raise wrong_state
+    now = utcnow()
+    result = session.execute(
+        update(Product)
+        .where(Product.id == product_id, Product.is_active.is_(not active))
+        .values(is_active=active, updated_at=now, deactivated_at=None if active else now)
+    )
+    if result.rowcount == 0:
+        session.rollback()
+        raise wrong_state
+    session.commit()
+    session.refresh(product)
     return product
 
 

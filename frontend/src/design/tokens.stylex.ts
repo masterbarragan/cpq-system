@@ -30,6 +30,7 @@ export const color = stylex.defineVars({
   badgeNeutralText: '#C9D3E6',
   tooltipBg: '#EEF3FB',
   tooltipText: '#0B1220',
+  overlay: 'rgba(2, 6, 14, 0.72)',
   panelShadow: 'none',
   colorScheme: 'dark',
 });
@@ -107,6 +108,7 @@ export const size = stylex.defineVars({
   iconBox: '48px',
   searchWidth: '200px',
   formPanel: '320px',
+  dialogWidth: '400px',
   currencyField: '92px',
   listboxMax: '240px',
   emptyTextMax: '360px',

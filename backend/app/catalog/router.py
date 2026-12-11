@@ -12,6 +12,7 @@ from app.catalog.rules import (
     duplicate_category_message,
     duplicate_sku_message,
     product_not_found_message,
+    product_state_message,
 )
 from app.catalog.schemas import (
     CategoryCreate,
@@ -213,6 +214,57 @@ def update_product(product_id: int, payload: ProductUpdate, session: SessionDep)
         raise error(422, "category_id", INACTIVE_CATEGORY_MESSAGE, "value_error") from None
     except service.DuplicateSkuError as exc:
         raise error(409, "sku", duplicate_sku_message(exc.sku), "duplicate") from None
+
+
+def _set_product_active(session: Session, product_id: int, active: bool) -> ProductOut:
+    try:
+        return ProductOut.model_validate(service.set_product_active(session, product_id, active))
+    except service.ProductNotFoundError:
+        raise HTTPException(status_code=404, detail=product_not_found_message(product_id)) from None
+    except service.ProductStateError as exc:
+        raise HTTPException(
+            status_code=409, detail=product_state_message(exc.sku, exc.state)
+        ) from None
+
+
+def _product_wrong_state(example: str) -> dict:
+    return {
+        "model": MessageResponse,
+        "description": "The product is already in the requested state; nothing is written.",
+        "content": {"application/json": {"example": {"detail": example}}},
+    }
+
+
+_PRODUCT_NOT_FOUND = {
+    "model": MessageResponse,
+    "description": "No product with this id.",
+    "content": {"application/json": {"example": {"detail": "Product 999 not found"}}},
+}
+
+
+@router.post(
+    "/{product_id}/deactivate",
+    response_model=ProductOut,
+    responses={
+        404: _PRODUCT_NOT_FOUND,
+        409: _product_wrong_state("Product SRV-EDGE-02 is already inactive"),
+    },
+)
+def deactivate_product(product_id: int, session: SessionDep) -> ProductOut:
+    """Soft delete: the row stays; there is no hard delete."""
+    return _set_product_active(session, product_id, False)
+
+
+@router.post(
+    "/{product_id}/reactivate",
+    response_model=ProductOut,
+    responses={
+        404: _PRODUCT_NOT_FOUND,
+        409: _product_wrong_state("Product CAB-CAT6A-50 is already active"),
+    },
+)
+def reactivate_product(product_id: int, session: SessionDep) -> ProductOut:
+    return _set_product_active(session, product_id, True)
 
 
 def _category_out(row: service.CategoryRow) -> CategoryOut:

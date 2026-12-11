@@ -60,5 +60,10 @@ def category_not_found_message(category_id: int) -> str:
     return f"Category {category_id} not found"
 
 
+def product_state_message(sku: str, state: str) -> str:
+    """`state` is "active" or "inactive": the state the product is already in."""
+    return f"Product {sku} is already {state}"
+
+
 def product_not_found_message(product_id: int) -> str:
     return f"Product {product_id} not found"

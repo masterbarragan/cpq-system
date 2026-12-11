@@ -26,6 +26,7 @@ export const lightTheme = stylex.createTheme(color, {
   badgeNeutralText: '#33425C',
   tooltipBg: '#0F1B33',
   tooltipText: '#EEF3FB',
+  overlay: 'rgba(15, 27, 51, 0.55)',
   panelShadow: '0 1px 2px rgba(15, 27, 51, 0.08), 0 6px 18px rgba(15, 27, 51, 0.06)',
   colorScheme: 'light',
 });

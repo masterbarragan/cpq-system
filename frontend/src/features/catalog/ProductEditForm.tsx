@@ -3,10 +3,11 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { Form } from 'react-aria-components';
 import { categoriesKey, useCategories } from '../../api/categories';
-import { useUpdateProduct, type Product } from '../../api/products';
+import { useSetProductActive, useUpdateProduct, type Product } from '../../api/products';
 import { SubmitError } from '../../api/request';
 import { StatusBadge } from '../../components/Badge';
 import { Button } from '../../components/Button';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { FormPanel } from '../../components/form/FormPanel';
 import { NameField } from '../../components/form/NameField';
 import { f } from '../../components/form/formStyles';
@@ -30,6 +31,8 @@ import {
 const s = stylex.create({
   statusRow: { display: 'flex', alignItems: 'center', gap: space.s8 },
   statusLabel: { fontSize: type.small, fontWeight: type.wBold, color: color.text },
+  actions: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: space.s8 },
+  group: { display: 'flex', flexWrap: 'wrap', gap: space.s8 },
 });
 
 interface Props {
@@ -58,7 +61,13 @@ export function ProductEditForm({ product, onClose }: Props) {
   const categories = useCategories('active', { refetchOnMount: 'always' });
   const queryClient = useQueryClient();
   const update = useUpdateProduct();
-  const pending = update.isPending;
+  const setActive = useSetProductActive();
+  // A status change locks the form like a save does: fields read-only, Cancel / Save / Escape off.
+  const pending = update.isPending || setActive.isPending;
+  const [confirming, setConfirming] = useState(false);
+  const [toggleTick, setToggleTick] = useState(0);
+  const handledToggle = useRef(0);
+  const toggleInFlight = useRef(false);
 
   // null = untouched: the field shows the stored value, so a saved or refreshed product is reflected at once.
   const [skuDraft, setSkuDraft] = useState<string | null>(null);
@@ -89,6 +98,7 @@ export function ProductEditForm({ product, onClose }: Props) {
   const nameRef = useRef<HTMLInputElement>(null);
   const categoryRef = useRef<HTMLButtonElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
   const valuesRef = useRef(values);
   useEffect(() => {
     valuesRef.current = values;
@@ -126,6 +136,14 @@ export function ProductEditForm({ product, onClose }: Props) {
     blurs.withoutBlur(() => skuRef.current?.focus());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusTick, pending]);
+
+  // After a status change the button (now with the other label) takes focus once it is enabled again.
+  useEffect(() => {
+    if (toggleTick === 0 || pending || handledToggle.current === toggleTick) return;
+    handledToggle.current = toggleTick;
+    blurs.withoutBlur(() => toggleRef.current?.focus());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [toggleTick, pending]);
 
   /** A new action starts: the previous success banner goes, and the edited field's error with it. */
   function startEntry(field: FieldName) {
@@ -192,9 +210,40 @@ export function ProductEditForm({ product, onClose }: Props) {
     );
   }
 
+  /** Deactivate (after the dialog) / Reactivate: a status change only. Unsaved SKU, name and category stay as typed. */
+  function changeStatus() {
+    if (toggleInFlight.current || pending) return;
+    const activate = !product.is_active;
+    toggleInFlight.current = true;
+    blurs.clearHeld();
+    setSaved(null);
+    setFormError(null);
+    setActive.mutate(
+      { id: product.id, active: activate },
+      {
+        onSuccess: (changed) => {
+          setSaved(`Product ${changed.sku} ${changed.is_active ? 'reactivated' : 'deactivated'}`);
+        },
+        onError: (err) => {
+          // 409 wrong state / 404: the detail text; the product is read again by the mutation (onSettled).
+          setFormError(
+            err instanceof SubmitError && err.detail !== null
+              ? err.detail
+              : `Could not ${activate ? 'reactivate' : 'deactivate'} the product. ${err.message}`,
+          );
+        },
+        onSettled: () => {
+          toggleInFlight.current = false;
+          setToggleTick((n) => n + 1);
+        },
+      },
+    );
+  }
+
   const count = errorCount(errors);
 
   return (
+    <>
     <FormPanel
       testId="product-form"
       title="Edit product"
@@ -264,15 +313,39 @@ export function ProductEditForm({ product, onClose }: Props) {
           <StatusBadge active={product.is_active} />
         </div>
 
-        <div data-testid="form-actions" {...stylex.props(f.actions)}>
-          <Button variant="secondary" size="field" data-testid="form-cancel" isDisabled={pending} onPress={onClose}>
-            Cancel
+        <div data-testid="form-actions" {...stylex.props(s.actions)}>
+          <Button
+            ref={toggleRef}
+            variant="secondary"
+            size="field"
+            data-testid={product.is_active ? 'deactivate' : 'reactivate'}
+            isDisabled={pending}
+            onPress={product.is_active ? () => setConfirming(true) : changeStatus}
+          >
+            {product.is_active ? 'Deactivate' : 'Reactivate'}
           </Button>
-          <Button ref={saveRef} variant="primary" size="field" type="submit" data-testid="form-save" isDisabled={pending || unchanged}>
-            Save
-          </Button>
+          <div data-testid="form-actions-main" {...stylex.props(s.group)}>
+            <Button variant="secondary" size="field" data-testid="form-cancel" isDisabled={pending} onPress={onClose}>
+              Cancel
+            </Button>
+            <Button ref={saveRef} variant="primary" size="field" type="submit" data-testid="form-save" isDisabled={pending || unchanged}>
+              Save
+            </Button>
+          </div>
         </div>
       </Form>
     </FormPanel>
+    <ConfirmDialog
+      isOpen={confirming}
+      title={`Deactivate ${product.sku}?`}
+      text="It will no longer be offered. You can reactivate it at any time."
+      confirmLabel="Deactivate"
+      onCancel={() => setConfirming(false)}
+      onConfirm={() => {
+        setConfirming(false);
+        changeStatus();
+      }}
+    />
+    </>
   );
 }

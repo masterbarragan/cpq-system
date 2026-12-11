@@ -127,6 +127,30 @@ export function useProduct(id: number | null) {
   });
 }
 
+/**
+ * Deactivate / reactivate (slice 006): a POST without a body that answers the product. Success puts it in the open
+ * panel and refreshes the lists. Any failure (409 wrong state, 404) re-reads the product, so the panel shows its
+ * current state.
+ */
+export function useSetProductActive() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, active }: { id: number; active: boolean }) =>
+      sendJson<Product>('POST', `/api/products/${id}/${active ? 'reactivate' : 'deactivate'}`),
+    networkMode: 'always',
+    onSuccess: (product) => {
+      queryClient.setQueryData(productKey(product.id), product);
+    },
+    onSettled: (_product, error, { id }) => {
+      // Lists only on success; after a failure the detail is read again too (it may be stale).
+      void queryClient.invalidateQueries({
+        queryKey: productsKey,
+        predicate: (q) => error !== null || q.queryKey[1] !== 'detail' || q.queryKey[2] !== id,
+      });
+    },
+  });
+}
+
 /** Body of PATCH /api/products/{id}: only the changed fields, at least one. */
 export interface ProductUpdate {
   sku?: string;
