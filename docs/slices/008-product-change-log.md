@@ -3,7 +3,8 @@ id: 008
 type: story
 epic: Product catalog
 title: Product change log (History in the edit panel)
-status: spec-approved
+status: committed
+approved_on: 2026-12-17
 jira: PLAY-58
 jira_epic: PLAY-51
 depends_on: [001, 002, 005, 006, 007]
@@ -26,7 +27,7 @@ As a **catalog manager**, I want to see a read-only history of every change to a
 - **AC9 (accessibility):** History is an ordered list with an accessible name ("Change history"), not a Tab stop; text meets contrast AA in both themes; axe reports 0 violations with History filled and empty.
 
 ## Data model changes
-Migration `0003_product_changes`:
+Migration `0004_product_changes` (`0003` is `0003_category_status`):
 
 `product_changes` (append-only)
 | Column | Type | Notes |
@@ -145,6 +146,7 @@ Run `uv run python -m app.seed --reset` first.
 | U8 | AC5 | Go to Categories (`/catalog/categories`), rename "Storage" to `Storage Systems`, Save; open `/catalog/5/edit` | Category field shows "Storage Systems"; the History entry still reads "Category: Hardware → Storage" |
 | U9 | AC9 | On `/catalog/5/edit` press Tab through the panel | Focus goes from the form buttons out of the panel without stopping on History entries; DevTools: `<ol aria-label="Change history">` |
 | U10 | AC9 | Open the screen in the browser, run the **axe DevTools** extension (the automated check is `vitest-axe` in `npm run test`) | 0 axe violations with History empty and filled, in dark and light |
+| U11 | AC7 | Make the browser window about 1280×720, open `/catalog/5/edit` (5 entries from U2–U5) | Every History entry can be reached by scrolling; the long Name entry wraps onto more lines, nothing is cut off; the page does not scroll sideways |
 
 ## Definition of Done
 - [ ] Migration + API + UI implemented, matching the contract

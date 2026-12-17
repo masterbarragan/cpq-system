@@ -1,6 +1,16 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, func, true
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    func,
+    true,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -43,3 +53,22 @@ class Product(Base):
     deactivated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     category: Mapped[Category] = relationship(lazy="joined")
+
+
+class ProductChange(Base):
+    """Append-only log of changes to a product's sku, name, category (name) and is_active."""
+
+    __tablename__ = "product_changes"
+    __table_args__ = (
+        CheckConstraint(
+            "field IN ('sku', 'name', 'category', 'is_active')", name="ck_product_changes_field"
+        ),
+        Index("ix_product_changes_product_id_changed_at", "product_id", "changed_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), nullable=False)
+    field: Mapped[str] = mapped_column(String(20), nullable=False)
+    old_value: Mapped[str] = mapped_column(String(120), nullable=False)
+    new_value: Mapped[str] = mapped_column(String(120), nullable=False)
+    changed_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)

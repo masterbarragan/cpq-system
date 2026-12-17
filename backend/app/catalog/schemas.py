@@ -61,6 +61,23 @@ class ProductList(BaseModel):
     total: int
 
 
+class ProductChangeOut(BaseModel):
+    """One entry of a product's change log. Values are text: `is_active` is "true" / "false"."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    field: str
+    old_value: str
+    new_value: str
+    changed_at: UtcDatetime
+
+
+class ProductChangeList(BaseModel):
+    items: list[ProductChangeOut]
+    total: int
+
+
 class CategoryOut(BaseModel):
     """A category as managed by slice 007. `product_count` counts active and inactive products."""
 

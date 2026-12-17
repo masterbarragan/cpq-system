@@ -15,6 +15,7 @@ import { useDeferredBlur } from '../../components/form/useDeferredBlur';
 import { useFailureFocus } from '../../components/form/useFailureFocus';
 import { color, space, type } from '../../design/tokens.stylex';
 import { CategoryField, type CategoryOption } from './CategoryField';
+import { ProductHistory } from './ProductHistory';
 import { SkuField } from './SkuField';
 import {
   NAME_MAX_LENGTH,
@@ -334,6 +335,7 @@ export function ProductEditForm({ product, onClose }: Props) {
           </div>
         </div>
       </Form>
+      <ProductHistory productId={product.id} />
     </FormPanel>
     <ConfirmDialog
       isOpen={confirming}

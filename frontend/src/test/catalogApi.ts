@@ -75,6 +75,13 @@ export function mockCatalogApi(options: Options = {}) {
   const rowIds = new Map(rows.map((r, i) => [r, i + 1]));
   const SKU_RE = /^(?=.{3,20}$)[A-Z0-9]+(?:-[A-Z0-9]+)*$/;
   const categoryCalls: CategoryCall[] = [];
+  // Product change log (slice 008), newest last; the GET answers it newest first like the backend.
+  type ChangeEntry = { id: number; pid: number; field: string; old_value: string; new_value: string; changed_at: string };
+  const changes: ChangeEntry[] = [];
+  let changeClock = 0;
+  const changeStamp = () => `2026-11-23T11:${String(2 + changeClock++).padStart(2, '0')}:13Z`;
+  const logChange = (pid: number, at: string, field: string, from: string, to: string) =>
+    changes.push({ id: changes.length + 1, pid, field, old_value: from, new_value: to, changed_at: at });
   let categoryFailures = options.categoryFailures ?? 0;
   let clock = 0;
   const stamp = () => `2026-11-23T10:${String(10 + clock++).padStart(2, '0')}:00Z`;
@@ -185,6 +192,15 @@ export function mockCatalogApi(options: Options = {}) {
     const forced = await options.onProduct?.({ method, path: url.pathname + url.search, body });
     if (forced) return forced;
     const [, , , idText = '', action] = url.pathname.split('/');
+    if (action === 'changes') {
+      if (!rows.some((r) => String(rowIds.get(r)) === idText)) return textDetail(404, `Product ${idText} not found`);
+      if (method !== 'GET') return textDetail(405, 'Method Not Allowed');
+      const items = changes
+        .filter((c) => String(c.pid) === idText)
+        .sort((a, b) => (a.changed_at === b.changed_at ? b.id - a.id : a.changed_at < b.changed_at ? 1 : -1))
+        .map((c) => ({ id: c.id, field: c.field, old_value: c.old_value, new_value: c.new_value, changed_at: c.changed_at }));
+      return json({ items, total: items.length });
+    }
     const row = rows.find((r) => String(rowIds.get(r)) === idText);
     if (!row) return textDetail(404, `Product ${idText} not found`);
     if (method === 'GET') return json(productView(row));
@@ -192,7 +208,9 @@ export function mockCatalogApi(options: Options = {}) {
       const activate = action === 'reactivate';
       if (row[3] === activate) return textDetail(409, `Product ${row[0]} is already ${activate ? 'active' : 'inactive'}`);
       row[3] = activate;
-      return json({ ...productView(row), updated_at: stamp(), deactivated_at: activate ? null : stamp() });
+      const at = changeStamp();
+      logChange(rowIds.get(row) ?? 0, at, 'is_active', String(!activate), String(activate));
+      return json({ ...productView(row), updated_at: at, deactivated_at: activate ? null : at });
     }
     if (method !== 'PATCH' || body === null) return textDetail(405, 'Method Not Allowed');
     patches.push({ id: rowIds.get(row) ?? 0, body });
@@ -217,6 +235,11 @@ export function mockCatalogApi(options: Options = {}) {
       if (!cat.active && cat.name !== row[2]) return detail(422, issue('category_id', 'Category is inactive'));
       next[2] = cat.name;
     }
+    const at = changeStamp();
+    const pid = rowIds.get(row) ?? 0;
+    (['sku', 'name', 'category'] as const).forEach((field, i) => {
+      if (next[i] !== row[i]) logChange(pid, at, field, String(row[i]), String(next[i]));
+    });
     row[0] = next[0];
     row[1] = next[1];
     row[2] = next[2];
@@ -226,7 +249,7 @@ export function mockCatalogApi(options: Options = {}) {
   const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost');
     if (url.pathname.startsWith('/api/categories')) return categoryApi(url, init);
-    if (/^\/api\/products\/[^/]+(\/(de|re)activate)?$/.test(url.pathname)) return productApi(url, init);
+    if (/^\/api\/products\/[^/]+(\/(de|re)activate|\/changes)?$/.test(url.pathname)) return productApi(url, init);
     if (init?.method === 'POST') {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       posts.push(body);
@@ -267,7 +290,7 @@ export function mockCatalogApi(options: Options = {}) {
     return json(list);
   });
   vi.stubGlobal('fetch', fn);
-  return { fn, posts, patches, rows, categoryCalls, cats };
+  return { fn, posts, patches, rows, categoryCalls, cats, changes };
 }
 
 export const postCalls = (fn: ReturnType<typeof vi.fn>) =>

@@ -140,6 +140,7 @@ export function useSetProductActive() {
     networkMode: 'always',
     onSuccess: (product) => {
       queryClient.setQueryData(productKey(product.id), product);
+      void queryClient.invalidateQueries({ queryKey: productChangesKey(product.id) });
     },
     onSettled: (_product, error, { id }) => {
       // Lists only on success; after a failure the detail is read again too (it may be stale).
@@ -166,9 +167,48 @@ export function useUpdateProduct() {
     networkMode: 'always',
     onSuccess: (product) => {
       queryClient.setQueryData(productKey(product.id), product);
+      void queryClient.invalidateQueries({ queryKey: productChangesKey(product.id) });
       // Lists only: the detail query was just set from the answer.
       void queryClient.invalidateQueries({ queryKey: productsKey, predicate: (q) => q.queryKey[1] !== 'detail' });
       void queryClient.invalidateQueries({ queryKey: categoriesKey });
     },
+  });
+}
+
+/** One entry of a product's change log (slice 008). `is_active` values are "true" / "false"; category values are names. */
+export interface ProductChange {
+  id: number;
+  field: 'sku' | 'name' | 'category' | 'is_active';
+  old_value: string;
+  new_value: string;
+  /** UTC, e.g. "2026-11-23T11:02:13Z". */
+  changed_at: string;
+}
+
+export interface ProductChangeList {
+  items: ProductChange[];
+  total: number;
+}
+
+/** Kept outside `productsKey`, so list and detail invalidations never refetch the history. */
+export const productChangesKey = (id: number) => ['product-changes', id] as const;
+
+async function getProductChanges(id: number, signal?: AbortSignal): Promise<ProductChangeList> {
+  let res: Response;
+  try {
+    res = await fetch(`/api/products/${id}/changes`, { signal, headers: { Accept: 'application/json' } });
+  } catch {
+    throw new ApiError('The API is not reachable.', null);
+  }
+  if (!res.ok) throw new ApiError(`The API answered with status ${res.status}.`, res.status);
+  return (await res.json()) as ProductChangeList;
+}
+
+/** History of one product, newest first. */
+export function useProductChanges(id: number) {
+  return useQuery({
+    queryKey: productChangesKey(id),
+    queryFn: ({ signal }) => getProductChanges(id, signal),
+    refetchOnMount: 'always',
   });
 }

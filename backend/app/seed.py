@@ -10,7 +10,7 @@ import argparse
 from sqlalchemy import delete, text
 from sqlalchemy.orm import Session
 
-from app.catalog.models import Category, Product, utcnow
+from app.catalog.models import Category, Product, ProductChange, utcnow
 from app.db import SessionLocal
 
 CATEGORIES: list[tuple[int, str]] = [
@@ -41,6 +41,7 @@ PRODUCTS: list[tuple[int, str, str, int, bool]] = [
 def seed(session: Session, *, reset: bool = False, empty: bool = False) -> None:
     now = utcnow()
     if reset:
+        session.execute(delete(ProductChange))
         session.execute(delete(Product))
         session.execute(delete(Category))
         session.flush()

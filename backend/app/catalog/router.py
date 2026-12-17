@@ -21,6 +21,8 @@ from app.catalog.schemas import (
     CategoryUpdate,
     ErrorResponse,
     MessageResponse,
+    ProductChangeList,
+    ProductChangeOut,
     ProductCreate,
     ProductList,
     ProductOut,
@@ -70,6 +72,28 @@ def get_product(product_id: int, session: SessionDep) -> ProductOut:
         return ProductOut.model_validate(service.get_product(session, product_id))
     except service.ProductNotFoundError:
         raise HTTPException(status_code=404, detail=product_not_found_message(product_id)) from None
+
+
+@router.get(
+    "/{product_id}/changes",
+    response_model=ProductChangeList,
+    responses={
+        404: {
+            "model": MessageResponse,
+            "description": "No product with this id.",
+            "content": {"application/json": {"example": {"detail": "Product 999 not found"}}},
+        }
+    },
+)
+def list_product_changes(product_id: int, session: SessionDep) -> ProductChangeList:
+    """Read-only change log (sku, name, category, is_active), newest first."""
+    try:
+        items = service.list_product_changes(session, product_id)
+    except service.ProductNotFoundError:
+        raise HTTPException(status_code=404, detail=product_not_found_message(product_id)) from None
+    return ProductChangeList(
+        items=[ProductChangeOut.model_validate(c) for c in items], total=len(items)
+    )
 
 
 @router.post(

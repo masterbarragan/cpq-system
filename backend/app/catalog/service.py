@@ -4,7 +4,7 @@ from sqlalchemy import ColumnElement, Select, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.catalog.models import Category, Product, utcnow
+from app.catalog.models import Category, Product, ProductChange, utcnow
 from app.catalog.schemas import CategoryCreate, CategoryUpdate, ProductCreate, ProductUpdate
 
 LIKE_ESCAPE = "\\"
@@ -294,6 +294,21 @@ def _is_sku_violation(exc: IntegrityError) -> bool:
     return str(orig).strip() == "UNIQUE constraint failed: products.sku"
 
 
+def _bool_text(value: bool) -> str:
+    return "true" if value else "false"
+
+
+def list_product_changes(session: Session, product_id: int) -> list[ProductChange]:
+    """Change log of a product, newest first (ties: highest id first). 404 if no such product."""
+    get_product(session, product_id)
+    stmt = (
+        select(ProductChange)
+        .where(ProductChange.product_id == product_id)
+        .order_by(ProductChange.changed_at.desc(), ProductChange.id.desc())
+    )
+    return list(session.scalars(stmt))
+
+
 def get_product(session: Session, product_id: int) -> Product:
     product = session.get(Product, product_id) if _in_int4(product_id) else None
     if product is None:
@@ -318,6 +333,15 @@ def set_product_active(session: Session, product_id: int, active: bool) -> Produ
     if result.rowcount == 0:
         session.rollback()
         raise wrong_state
+    session.add(
+        ProductChange(
+            product_id=product_id,
+            field="is_active",
+            old_value=_bool_text(not active),
+            new_value=_bool_text(active),
+            changed_at=now,
+        )
+    )
     session.commit()
     session.refresh(product)
     return product
@@ -346,13 +370,24 @@ def update_product(session: Session, product_id: int, data: ProductUpdate) -> Pr
     name_changed = "name" in sent and data.name != product.name
     if not (sku_changed or name_changed or new_category is not None):
         return product  # no-op: nothing to write
+    now = utcnow()
+    changes: list[tuple[str, str, str]] = []  # (field, old, new) in log order
     if sku_changed:
+        changes.append(("sku", product.sku, data.sku))
         product.sku = data.sku
     if name_changed:
+        changes.append(("name", product.name, data.name))
         product.name = data.name
     if new_category is not None:
+        changes.append(("category", product.category.name, new_category.name))
         product.category = new_category
-    product.updated_at = utcnow()
+    product.updated_at = now
+    for field, old, new in changes:
+        session.add(
+            ProductChange(
+                product_id=product.id, field=field, old_value=old, new_value=new, changed_at=now
+            )
+        )
     try:
         session.commit()
     except IntegrityError as exc:

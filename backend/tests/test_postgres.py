@@ -48,7 +48,7 @@ def test_drift_without_ignore_list(migrated: str) -> None:
 
 
 def test_head_and_functional_index(migrated: str) -> None:
-    assert _scalar(migrated, "SELECT version_num FROM alembic_version") == "0003"
+    assert _scalar(migrated, "SELECT version_num FROM alembic_version") == "0004"
     assert _scalar(
         migrated,
         "SELECT indexdef FROM pg_indexes WHERE schemaname='public' "
@@ -88,7 +88,7 @@ def test_upgrade_downgrade_upgrade(pg_url: str, monkeypatch: pytest.MonkeyPatch)
     )
     assert tables == "alembic_version"
     command.upgrade(cfg, "head")
-    assert _scalar(pg_url, "SELECT COUNT(*) FROM pg_tables WHERE schemaname='public'") == 3
+    assert _scalar(pg_url, "SELECT COUNT(*) FROM pg_tables WHERE schemaname='public'") == 4
 
 
 def test_every_public_table_has_rls(migrated: str) -> None:
@@ -104,7 +104,7 @@ def test_every_public_table_has_rls(migrated: str) -> None:
             ).all()
     finally:
         engine.dispose()
-    assert [r[0] for r in rows] == ["alembic_version", "categories", "products"]
+    assert [r[0] for r in rows] == ["alembic_version", "categories", "product_changes", "products"]
     assert [r[0] for r in rows if not r[1]] == [], "tables without row level security"
 
 
