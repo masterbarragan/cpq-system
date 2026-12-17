@@ -121,6 +121,26 @@ gcloud iam service-accounts add-iam-policy-binding cpq-ci-deployer@$P.iam.gservi
 - **Token audience (`aud`)** in CI = `https://iam.googleapis.com/projects/160000359021/locations/global/workloadIdentityPools/cpq-gitlab/providers/gitlab`, the default allowed audience; `.gitlab-ci.yml` builds it as `https://iam.googleapis.com/$GCP_WIF_PROVIDER`.
 - A pipeline on any ref other than `main` (or another project) cannot exchange its token: the attribute condition rejects it.
 
+**GitLab provider `gitlab-cpq-qa` (PLAY-89, for the standalone QA project `masterbarragan/cpq-qa`, id 89565368).** It lets cpq-qa's CI reseed staging before each test run, and nothing else. The condition pins the numeric project id and path and accepts any branch (QA runs from working branches too); tags and other projects are refused. Its service account can only run and read the seed job and read the staging service: it cannot deploy, change a job, read secrets or touch the database.
+```bash
+QA=89565368
+gcloud iam service-accounts create cpq-qa-reseeder --display-name="cpq-qa reseed" --project $P
+gcloud iam workload-identity-pools providers create-oidc gitlab-cpq-qa \
+  --location=global --workload-identity-pool=cpq-gitlab --project $P --issuer-uri="https://gitlab.com" \
+  --attribute-mapping="google.subject=assertion.sub,attribute.project_id=assertion.project_id,attribute.project_path=assertion.project_path,attribute.ref=assertion.ref,attribute.ref_type=assertion.ref_type" \
+  --attribute-condition="assertion.project_id == '$QA' && assertion.project_path == 'masterbarragan/cpq-qa' && assertion.ref_type == 'branch'"
+gcloud iam service-accounts add-iam-policy-binding cpq-qa-reseeder@$P.iam.gserviceaccount.com --project $P \
+  --role=roles/iam.workloadIdentityUser \
+  --member="principalSet://iam.googleapis.com/projects/$PN/locations/global/workloadIdentityPools/cpq-gitlab/attribute.project_id/$QA"
+SA=serviceAccount:cpq-qa-reseeder@$P.iam.gserviceaccount.com
+gcloud run jobs add-iam-policy-binding cpq-seed-staging --region us-east4 --project $P --member=$SA --role=roles/run.invoker
+gcloud run jobs add-iam-policy-binding cpq-seed-staging --region us-east4 --project $P --member=$SA --role=roles/run.viewer
+gcloud run services add-iam-policy-binding cpq-staging --region us-east4 --project $P --member=$SA --role=roles/run.viewer
+```
+- **Provider resource name:** `projects/160000359021/locations/global/workloadIdentityPools/cpq-gitlab/providers/gitlab-cpq-qa`. cpq-qa's CI/CD variables `GCP_WIF_PROVIDER` (this name) and `GCP_RESEED_SA` (`cpq-qa-reseeder@cpq-project-515816.iam.gserviceaccount.com`).
+- cpq-qa never updates the seed job's image: when it differs from the image `cpq-staging` runs, cpq-qa's reseed stops and the human runs the **staging reseed** workflow (section 6) once.
+- To revoke: `gcloud iam workload-identity-pools providers disable gitlab-cpq-qa --location=global --workload-identity-pool=cpq-gitlab --project $P`.
+
 ### 1.6 GitHub repository variables (human, Settings > Secrets and variables > Actions > Variables)
 Exactly these 6 repository **variables** (none is a secret; the Secrets tab stays empty). Set with `gh variable set <NAME> --body <value> -R masterbarragan/cpq-system`.
 
@@ -211,7 +231,7 @@ Push or merge to `main`; every job of workflow **CI** must be green. Then `GET <
 No DB URL, password or project ref in the repo, image, pipeline logs or `/api/health`. To rotate a password: add a new version to both secrets, then redeploy (`:latest` is read when an instance or job starts).
 
 ## 6. Seeding and reseeding (the recovery path)
-`migrate` never seeds. Data changes only through the app or through the **staging reseed** workflow.
+`migrate` never seeds. Data changes through the app, the **staging reseed** workflow, or cpq-qa's CI, which executes `cpq-seed-staging` (without redeploying it) at the start of every QA test run (PLAY-89, provider `gitlab-cpq-qa` in 1.5).
 - **Documented first-time run:** the first staging data was seeded once from the owner's machine (`cpq-seed-staging`, `python -m app.seed --reset`, log `Seeded (reset=True, empty=False).`). On a brand-new Supabase project, run the **staging reseed** workflow once after the first green deploy.
 - **Later:** GitHub > Actions > **staging reseed** > Run workflow > branch `main` > Run workflow (`gh workflow run "staging reseed" --ref main -R masterbarragan/cpq-system`). It reads the image **currently deployed** on `cpq-staging`, deploys `cpq-seed-staging` with it and executes it, so it always matches staging. It runs only on `main` and shares the concurrency group `staging` with the release. Result: 7 categories, 10 products; running it twice gives the same state. It deletes the catalog data first.
 
