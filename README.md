@@ -43,8 +43,10 @@ Each slice spec in [`docs/slices/`](docs/slices/) is the source of truth, and it
 | [022](docs/slices/022-deactivate-reactivate-price-book.md) | Story | Deactivate and reactivate a price book (soft delete) | Price books ([PLAY-91](https://masterbarragan.atlassian.net/browse/PLAY-91)) | [PLAY-100](https://masterbarragan.atlassian.net/browse/PLAY-100) | 001, 002, 015, 017, 021 | spec-approved |
 | [023](docs/slices/023-look-up-price.md) | Story | Look up the list price of a product in a price book on a date | Price books ([PLAY-91](https://masterbarragan.atlassian.net/browse/PLAY-91)) | [PLAY-101](https://masterbarragan.atlassian.net/browse/PLAY-101) | 001, 002, 014, 015, 017 | spec-approved |
 | [024](docs/slices/024-keep-new-product-draft.md) | Story | Ask before a row click discards an unsaved new product | Product catalog ([PLAY-51](https://masterbarragan.atlassian.net/browse/PLAY-51)) | [PLAY-86](https://masterbarragan.atlassian.net/browse/PLAY-86) | 004, 005, 006 | committed |
+| [025](docs/slices/025-keep-unsaved-product-edit.md) | Story | Ask before a row click discards unsaved changes to a product | Product catalog ([PLAY-51](https://masterbarragan.atlassian.net/browse/PLAY-51)) | [PLAY-87](https://masterbarragan.atlassian.net/browse/PLAY-87) | 005, 006, 008, 024 | spec-approved |
+| [026](docs/slices/026-keep-unsaved-category-input.md) | Story | Ask before a row click discards unsaved category input | Product catalog ([PLAY-51](https://masterbarragan.atlassian.net/browse/PLAY-51)) | [PLAY-103](https://masterbarragan.atlassian.net/browse/PLAY-103) | 007, 024 | spec-approved |
 
-**Build order for the catalog:** 002 → 003 → 004 → 007 → 005 → 006 → 008 → 024. Categories (007) come before editing (005), so the edit form can hide inactive categories.
+**Build order for the catalog:** 002 → 003 → 004 → 007 → 005 → 006 → 008 → 024 → 025 → 026. Categories (007) come before editing (005), so the edit form can hide inactive categories.
 
 **Build order for online deployment:** 009 (done) → 010 → 011 (done, on GitLab) → 012 (move to https://github.com/masterbarragan/cpq-system and GitHub Actions) → 013 (retire GitLab).
 
