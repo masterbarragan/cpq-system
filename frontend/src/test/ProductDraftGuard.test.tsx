@@ -162,6 +162,8 @@ describe('AC2 keep editing', () => {
     await typedAndAsked(user);
     await user.click(screen.getByTestId('confirm-overlay'));
     expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+    // The click blurs the button; RAC gives the focus back one animation frame later, and Escape needs it inside.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Keep editing' })).toHaveFocus());
     await user.keyboard('{Escape}');
     await waitFor(() => noDialog());
     expectKept();
