@@ -8,7 +8,7 @@ A standalone Configure, Price, Quote web app. The MVP covers the **product catal
 
 ## Staging
 
-- **Repository:** https://github.com/masterbarragan/cpq-system (private). GitLab stays as a fallback until slice 013.
+- **Repository:** https://github.com/masterbarragan/cpq-system (private).
 - **URL:** https://cpq-staging-160000359021.us-east4.run.app (Swagger UI at `/docs`). Deployed from `main` by GitHub Actions (`.github/workflows/ci.yml`) to Cloud Run, with Supabase Postgres.
 - **Team-only:** there is no login and anyone with the URL can change the data. Do not share it outside the team. To restore the sample data: Actions › **staging reseed** › Run workflow (branch `main`).
 - Setup, reseed, Data API step, backup and pause handling: [docs/deploy/staging.md](docs/deploy/staging.md).
@@ -31,7 +31,7 @@ Each slice spec in [`docs/slices/`](docs/slices/) is the source of truth, and it
 | [010](docs/slices/010-single-container-and-postgres.md) | Story | Run the whole app from one container, on SQLite or Postgres | Online deployment ([PLAY-60](https://masterbarragan.atlassian.net/browse/PLAY-60)) | [PLAY-63](https://masterbarragan.atlassian.net/browse/PLAY-63) | 001, 002, 009 | committed |
 | [011](docs/slices/011-deploy-catalog-to-staging.md) | Story | Deploy the catalog to staging via GitLab CI | Online deployment ([PLAY-60](https://masterbarragan.atlassian.net/browse/PLAY-60)) | [PLAY-64](https://masterbarragan.atlassian.net/browse/PLAY-64) | 009, 010 | committed |
 | [012](docs/slices/012-move-repo-and-ci-to-github.md) | Story | Move the repo to GitHub and deploy staging with GitHub Actions | Online deployment ([PLAY-60](https://masterbarragan.atlassian.net/browse/PLAY-60)) | [PLAY-68](https://masterbarragan.atlassian.net/browse/PLAY-68) | 011 | committed |
-| [013](docs/slices/013-retire-gitlab.md) | Story | Retire GitLab after the first green GitHub deploy | Online deployment ([PLAY-60](https://masterbarragan.atlassian.net/browse/PLAY-60)) | [PLAY-69](https://masterbarragan.atlassian.net/browse/PLAY-69) | 012 | spec-approved |
+| [013](docs/slices/013-retire-gitlab.md) | Story | Retire GitLab after the first green GitHub deploy | Online deployment ([PLAY-60](https://masterbarragan.atlassian.net/browse/PLAY-60)) | [PLAY-69](https://masterbarragan.atlassian.net/browse/PLAY-69) | 012 | committed |
 | [014](docs/slices/014-spike-exact-money-storage.md) | Spike | How do we store, return and display Numeric(18, 4) money exactly, on SQLite and on Postgres? | Price books ([PLAY-91](https://masterbarragan.atlassian.net/browse/PLAY-91)) | [PLAY-92](https://masterbarragan.atlassian.net/browse/PLAY-92) | – | committed |
 | [015](docs/slices/015-view-price-book-list.md) | Story | View the price book list (names, validity dates, status) | Price books ([PLAY-91](https://masterbarragan.atlassian.net/browse/PLAY-91)) | [PLAY-93](https://masterbarragan.atlassian.net/browse/PLAY-93) | 001, 002 | spec-approved |
 | [016](docs/slices/016-create-price-book.md) | Story | Create a price book | Price books ([PLAY-91](https://masterbarragan.atlassian.net/browse/PLAY-91)) | [PLAY-94](https://masterbarragan.atlassian.net/browse/PLAY-94) | 001, 002, 015 | spec-approved |
@@ -45,7 +45,7 @@ Each slice spec in [`docs/slices/`](docs/slices/) is the source of truth, and it
 
 **Build order for the catalog:** 002 → 003 → 004 → 007 → 005 → 006 → 008. Categories (007) come before editing (005), so the edit form can hide inactive categories.
 
-**Build order for online deployment:** 009 (done) → 010 → 011 (done, on GitLab) → 012 (move to https://github.com/masterbarragan/cpq-system and GitHub Actions) → 013 (retire GitLab). 012 needs the GitHub repo, the GCP GitHub provider and the repository variables first.
+**Build order for online deployment:** 009 (done) → 010 → 011 (done, on GitLab) → 012 (move to https://github.com/masterbarragan/cpq-system and GitHub Actions) → 013 (retire GitLab).
 
 **Build order for price books:** 014 (spike) → 015 → 016 → 017 → 018 → 019 → 020 → 021 → 022 → 023. 015 and 016 store no money, so they can be built while the spike runs.
 

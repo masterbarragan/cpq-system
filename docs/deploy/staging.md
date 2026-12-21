@@ -4,7 +4,7 @@
 
 - **Staging URL:** https://cpq-staging-160000359021.us-east4.run.app (Swagger UI: `/docs`)
 - **Where it runs:** Cloud Run service `cpq-staging` (GCP project `cpq-project-515816`, number `160000359021`, region `us-east4`) with Supabase Postgres in AWS `us-east-2` (Ohio).
-- **Repository and pipeline:** https://github.com/masterbarragan/cpq-system (private), GitHub Actions in `.github/workflows/` (`ci.yml`, `staging-reseed.yml`, `keepalive.yml`). Since slice 012. The old GitLab pipeline (`.gitlab-ci.yml`, https://gitlab.com/masterbarragan/cpq-system) stays as a fallback until slice 013.
+- **Repository and pipeline:** https://github.com/masterbarragan/cpq-system (private), GitHub Actions in `.github/workflows/` (`ci.yml`, `staging-reseed.yml`, `keepalive.yml`). Since slice 012; the only deploy path since slice 013 (see "History: GitLab" in 1.6).
 
 ```
 push to main:  changes -> test:backend + test:frontend + build:image (parallel) -> release:staging
@@ -80,14 +80,18 @@ done
 ```
 | Service account | Roles |
 |---|---|
-| `cpq-ci-deployer@cpq-project-515816.iam.gserviceaccount.com` | `artifactregistry.writer` on repo `cpq`; project `run.admin`; `iam.serviceAccountUser` on `cpq-runtime` and `cpq-migrator`; `iam.workloadIdentityUser` for the GitHub principalSet and the GitLab principalSet (1.5; the GitLab one is retired in 013) |
+| `cpq-ci-deployer@cpq-project-515816.iam.gserviceaccount.com` | `artifactregistry.writer` on repo `cpq`; project `run.admin`; `iam.serviceAccountUser` on `cpq-runtime` and `cpq-migrator`; `iam.workloadIdentityUser` for the GitHub principalSet only (1.5) |
 | `cpq-runtime@cpq-project-515816.iam.gserviceaccount.com` | `secretmanager.secretAccessor` on `cpq-staging-database-url` only |
 | `cpq-migrator@cpq-project-515816.iam.gserviceaccount.com` | `secretmanager.secretAccessor` on both secrets |
+| `cpq-qa-reseeder@cpq-project-515816.iam.gserviceaccount.com` | `run.invoker` and `run.viewer` on job `cpq-seed-staging`; `run.viewer` on service `cpq-staging`; `iam.workloadIdentityUser` for the cpq-qa principalSet (1.5) |
 
 No service account has a user-managed key. Do not create one.
 
-### 1.5 Workload Identity Federation (GitHub since slice 012; GitLab retired in 013)
-The pool is `cpq-gitlab` (a pool cannot be renamed) and holds one provider per CI system.
+### 1.5 Workload Identity Federation
+The pool is `cpq-gitlab`, display name `CPQ CI` (a pool id cannot be changed, so it keeps its old name). It holds two providers: `github` deploys staging, and `gitlab-cpq-qa` lets the standalone QA project reseed it. Only `github` can use `cpq-ci-deployer`.
+```bash
+gcloud iam workload-identity-pools create cpq-gitlab --location=global --display-name="CPQ CI" --project cpq-project-515816
+```
 
 **GitHub provider `github` (slice 012).** The condition pins the repository name, the numeric repository id (a deleted-and-recreated or transferred repo with the same name cannot deploy) and `refs/heads/main`. Pull requests (`refs/pull/<n>/merge`) and other branches are refused.
 ```bash
@@ -104,22 +108,6 @@ gcloud iam service-accounts add-iam-policy-binding cpq-ci-deployer@$P.iam.gservi
 ```
 - **Provider resource name:** `projects/160000359021/locations/global/workloadIdentityPools/cpq-gitlab/providers/github` (default audience, no `allowedAudiences`). The `google-github-actions/auth` action takes it as `workload_identity_provider`.
 - Only the jobs `release-staging` (in `ci.yml`) and `reseed` have `permissions: id-token: write`. Free plan: no Environments or branch protection, so the attribute condition is the real lock; the `if: github.ref == 'refs/heads/main'` guards only avoid pointless runs.
-
-**GitLab provider `gitlab` (retired in 013; kept until then as the fallback).**
-```bash
-P=cpq-project-515816; PN=160000359021; GL=masterbarragan/cpq-system
-gcloud iam workload-identity-pools create cpq-gitlab --location=global --display-name="CPQ GitLab" --project $P
-gcloud iam workload-identity-pools providers create-oidc gitlab \
-  --location=global --workload-identity-pool=cpq-gitlab --project $P --issuer-uri="https://gitlab.com" \
-  --attribute-mapping="google.subject=assertion.sub,attribute.project_path=assertion.project_path,attribute.ref=assertion.ref,attribute.ref_type=assertion.ref_type" \
-  --attribute-condition="assertion.project_path == '$GL' && assertion.ref == 'main' && assertion.ref_type == 'branch'"
-gcloud iam service-accounts add-iam-policy-binding cpq-ci-deployer@$P.iam.gserviceaccount.com \
-  --role=roles/iam.workloadIdentityUser --project $P \
-  --member="principalSet://iam.googleapis.com/projects/$PN/locations/global/workloadIdentityPools/cpq-gitlab/attribute.project_path/$GL"
-```
-- **Provider resource name:** `projects/160000359021/locations/global/workloadIdentityPools/cpq-gitlab/providers/gitlab` (state `ACTIVE`, no `allowedAudiences`, so the default audience applies).
-- **Token audience (`aud`)** in CI = `https://iam.googleapis.com/projects/160000359021/locations/global/workloadIdentityPools/cpq-gitlab/providers/gitlab`, the default allowed audience; `.gitlab-ci.yml` builds it as `https://iam.googleapis.com/$GCP_WIF_PROVIDER`.
-- A pipeline on any ref other than `main` (or another project) cannot exchange its token: the attribute condition rejects it.
 
 **GitLab provider `gitlab-cpq-qa` (PLAY-89, for the standalone QA project `masterbarragan/cpq-qa`, id 89565368).** It lets cpq-qa's CI reseed staging before each test run, and nothing else. The condition pins the numeric project id and path and accepts any branch (QA runs from working branches too); tags and other projects are refused. Its service account can only run and read the seed job and read the staging service: it cannot deploy, change a job, read secrets or touch the database.
 ```bash
@@ -155,18 +143,17 @@ Exactly these 6 repository **variables** (none is a secret; the Secrets tab stay
 
 Settings > Actions > General: workflow permissions "Read repository contents and packages permissions"; "Allow GitHub Actions to create and approve pull requests" off.
 
-**GitLab CI/CD variables (retired in 013).** All 6: **Protected** on, **Masked** off, none is a secret. `main` must be a **protected branch** (Settings > Repository > Protected branches), otherwise protected variables are not injected.
+**History: GitLab (slice 011, retired in 013).** Staging was first deployed by a GitLab pipeline in https://gitlab.com/masterbarragan/cpq-system. On **2026-12-21** its access to GCP was removed: the `workloadIdentityUser` binding on `cpq-ci-deployer`, then the provider `gitlab`. The GitLab project is archived, not deleted, so the slice 011 pipelines stay viewable; it is public (owner's decision). `.gitlab-ci.yml` is in the git history: `git show ad9df28:.gitlab-ci.yml`.
 
-| Variable | Value |
-|---|---|
-| `GCP_PROJECT_ID` | `cpq-project-515816` |
-| `GCP_REGION` | `us-east4` |
-| `GCP_WIF_PROVIDER` | `projects/160000359021/locations/global/workloadIdentityPools/cpq-gitlab/providers/gitlab` |
-| `GCP_CI_SA` | `cpq-ci-deployer@cpq-project-515816.iam.gserviceaccount.com` |
-| `AR_REPO` | `cpq` |
-| `STAGING_URL` | `https://cpq-staging-160000359021.us-east4.run.app` |
-
-GitLab schedule (retired in 013): Build > Pipeline schedules > `staging keep-alive`, cron `0 6 */5 * *` (timezone `America/Bogota`), target `main`, active (section 7).
+Rollback, possible until **2027-01-20** (GCP purges a deleted provider after 30 days):
+```bash
+P=cpq-project-515816; PN=160000359021
+gcloud iam workload-identity-pools providers undelete gitlab --location=global --workload-identity-pool=cpq-gitlab --project $P
+gcloud iam service-accounts add-iam-policy-binding cpq-ci-deployer@$P.iam.gserviceaccount.com \
+  --role=roles/iam.workloadIdentityUser --project $P \
+  --member="principalSet://iam.googleapis.com/projects/$PN/locations/global/workloadIdentityPools/cpq-gitlab/attribute.project_path/masterbarragan/cpq-system"
+```
+Then in GitLab: Settings > General > Advanced > **Unarchive project**. Its `main` stopped at `ad9df28` (migration `0002`), so don't run the old pipeline as it is: add the remote again, restore `.gitlab-ci.yml` with `git checkout ad9df28 -- .gitlab-ci.yml`, commit, and push the current `main` first. The 6 CI/CD variables were left in place. The schedule stays paused unless it is activated again.
 
 ### 1.7 First deploy from the owner's machine (done, before the first pipeline)
 The first staging deploy was run by the project owner with the same commands the pipeline uses (image tag `<sha>-local`; `gcloud run jobs deploy/execute` for `cpq-migrate-staging` (`0001 -> 0002`) and `cpq-seed-staging`; `gcloud run deploy cpq-staging`). Docker was not running on that machine, so the image was built with **Cloud Build** from the same `Dockerfile`. That needed these extra grants for the default compute service account `160000359021-compute@developer.gserviceaccount.com`; CI does not use them:
@@ -174,7 +161,7 @@ The first staging deploy was run by the project owner with the same commands the
 - project `roles/logging.logWriter`
 - `roles/storage.objectViewer` on bucket `gs://cpq-project-515816_cloudbuild` (created in `us-east4` for the build source)
 
-They are also the grants the Cloud Build fallback needs if Docker-in-Docker does not work on the shared runners.
+They were also the grants the Cloud Build fallback needed in case Docker-in-Docker did not work on GitLab's shared runners.
 
 **Done on 2026-11-27, after the first pipeline proved DinD:** these commands removed all the grants above, the legacy Cloud Build role, the bucket and the `cloudbuild` API. To restore the fallback, re-grant the three roles above and re-enable `cloudbuild.googleapis.com`.
 ```bash
@@ -238,7 +225,6 @@ No DB URL, password or project ref in the repo, image, pipeline logs or `/api/he
 ## 7. Keep-alive and the paused-project restore
 - Workflow `keepalive` (`.github/workflows/keepalive.yml`): `schedule: cron: '10 15 * * *'` (UTC, = 10:10 America/Bogota, which has no DST; daily since 2026-12-01, owner's choice, after the 11:00 */5 run that day was dropped) plus `workflow_dispatch`. One job calls `$STAGING_URL/api/health` (`curl -fsS --retry 3 --retry-delay 20`), which runs `SELECT 1` through the pooler. No checkout, no GCP auth. Longest gap about 1 day, below the free tier's roughly 7-day inactivity pause (**unverified**: whether pooler traffic counts as activity, the exact rule, the paused-state response).
 - **GitHub limitations:** cron is UTC only; scheduled runs can start late or be dropped under load; GitHub disables scheduled workflows after 60 days without repository activity (documented for public repos, treated as possible for this private repo; see the slice 012 build notes). **Re-enable:** Actions > keepalive > "Enable workflow". Fallback: the Supabase restore below.
-- The GitLab schedule `staging keep-alive` (`0 6 */5 * *`, America/Bogota) keeps running until slice 013; two keep-alives in parallel are harmless.
 - **If the project is paused:** Supabase Dashboard > the project > **Restore project**, wait a few minutes. `/api/health` returns 200 again with no redeploy (the app uses `NullPool`). While paused, `/api/health` returns 503.
 
 ## 8. Backup and restore (manual)
@@ -250,7 +236,7 @@ pg_restore --no-owner --no-privileges --dbname "$MIGRATION_DATABASE_URL" cpq-<da
 (**Not yet run**; unverified.) Export `MIGRATION_DATABASE_URL` from Secret Manager yourself; do not paste it into chat or files.
 
 ## 9. "Verify during build": status
-Slice 011 items below were verified on the GitLab pipeline (retired in 013). Slice 012 items are in `docs/slices/012-move-repo-and-ci-to-github.md`, section "Build notes".
+Slice 011 items below were verified on the GitLab pipeline, which was retired in slice 013. Slice 012 items are in `docs/slices/012-move-repo-and-ci-to-github.md`, section "Build notes".
 
 | Item | Status |
 |---|---|

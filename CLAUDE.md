@@ -15,7 +15,7 @@ Configuration rules, quotes, approvals and PDF export are explicitly *out of sco
 
 ## Repository and CI
 
-- Code lives on GitHub: `masterbarragan/cpq-system` (private, GitHub Free). GitLab is a fallback until slice 013 retires it.
+- Code lives on GitHub: `masterbarragan/cpq-system` (private, GitHub Free).
 - CI/CD is GitHub Actions in `.github/workflows/` (`ci.yml`, `staging-reseed.yml`, `keepalive.yml`). A push to `main` deploys staging, keyless through GCP Workload Identity Federation.
 - GitHub access goes through the **`gh` CLI**, authenticated by the human. There is no GitHub MCP server.
 - Free-plan limits, accepted: no Environments, no branch protection or rulesets, no required status checks. Anyone with write access can push to `main` and that deploys, so keep collaborators to the team. A red check does not block a merge; the deploy gate is `needs:` inside the run. The real lock on GCP is the OIDC attribute condition (this repo id, `refs/heads/main`).
