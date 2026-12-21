@@ -75,6 +75,21 @@ export function defaultCategoryId(categories: readonly Category[]): number | nul
   return categories.some((c) => c.id === DEFAULT_CATEGORY_ID) ? DEFAULT_CATEGORY_ID : null;
 }
 
+/** What the New product panel tells the page at the moment of a row click (slice 024). */
+export interface DraftState {
+  dirty: boolean;
+  saving: boolean;
+}
+
+/**
+ * Unsaved input in the New product panel (slice 024): SKU or Name not empty (spaces count), Active off, or a category
+ * that was chosen and is not the default. `choice` is the user's pick (null = never touched), so categories that are
+ * still loading, or a default that is not offered, never count as input.
+ */
+export function hasUnsavedInput(raw: { sku: string; name: string; isActive: boolean; choice: number | null }): boolean {
+  return raw.sku !== '' || raw.name !== '' || !raw.isActive || (raw.choice !== null && raw.choice !== DEFAULT_CATEGORY_ID);
+}
+
 /** The id in `/catalog/:id/edit`: a positive integer, else null (the panel then shows "Product not found"). */
 export function parseProductId(raw: string | undefined): number | null {
   return raw !== undefined && /^[1-9]\d*$/.test(raw) ? Number(raw) : null;

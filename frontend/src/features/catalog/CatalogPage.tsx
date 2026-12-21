@@ -3,12 +3,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useMatch, useNavigate, useSearchParams } from 'react-router-dom';
 import { DEFAULT_QUERY, useProducts, type ProductQuery } from '../../api/products';
 import { Button } from '../../components/Button';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { Panel } from '../../components/Panel';
 import { StateBlock } from '../../components/StateBlock';
 import { CatalogToolbar } from './CatalogToolbar';
 import { parseCatalogParams, toCatalogParams } from './catalogUrl';
 import { LoadingTable } from './LoadingTable';
-import { parseProductId } from './productForm';
+import { parseProductId, type DraftState } from './productForm';
 import { pg } from './pageStyles';
 import { ProductEditPanel } from './ProductEditPanel';
 import { ProductFormPanel } from './ProductFormPanel';
@@ -29,6 +30,11 @@ export function CatalogPage() {
   const [focusSku, setFocusSku] = useState(0);
   const [text, setText] = useState(query.q);
   const committedQ = useRef(query.q);
+  const draftRef = useRef<(() => DraftState) | null>(null); // set by the open New product panel
+  const [discardFor, setDiscardFor] = useState<number | null>(null); // row whose click is waiting for an answer
+
+  // Nothing waits when the panel is gone (Cancel, Escape, Back, ...): no stale dialog on the next "New product".
+  if (!formOpen && discardFor !== null) setDiscardFor(null);
 
   /** Each committed change pushes a history entry (Back restores the previous state). */
   function commit(next: ProductQuery, replace = false) {
@@ -61,9 +67,34 @@ export function CatalogPage() {
     if (formOpen) setFocusSku((n) => n + 1);
     else navigate({ pathname: '/catalog/new', search: location.search });
   }
-  function openEdit(id: number) {
+  function goEdit(id: number) {
     // The row already being edited: no second history entry.
     if (id !== editId) navigate({ pathname: `/catalog/${id}/edit`, search: location.search });
+  }
+  function openEdit(id: number) {
+    // Slice 024: a row click must not silently throw away what is typed in the New product panel.
+    const draft = formOpen ? draftRef.current?.() : undefined;
+    if (draft?.saving) return; // the create request is running: same as Cancel and Escape (004)
+    if (draft?.dirty) {
+      setDiscardFor(id);
+      return;
+    }
+    goEdit(id);
+  }
+  function keepEditing() {
+    const id = discardFor;
+    setDiscardFor(null);
+    // RAC gives focus back to the opener when the dialog closes; the row is the fallback if the table was rebuilt.
+    if (id !== null) {
+      requestAnimationFrame(() => {
+        if (!document.querySelector('[role="alertdialog"]')) document.querySelector<HTMLElement>(`[data-product-id="${id}"]`)?.focus();
+      });
+    }
+  }
+  function discard() {
+    const id = discardFor;
+    setDiscardFor(null);
+    if (id !== null) goEdit(id);
   }
   /** Closing returns focus to the row that opened the panel; "+ New product" for the new panel or an unknown id. */
   function closeForm() {
@@ -140,7 +171,16 @@ export function CatalogPage() {
           )}
         </Panel>
       </div>
-      {formOpen && <ProductFormPanel onClose={closeForm} focusSignal={focusSku} />}
+      {formOpen && <ProductFormPanel onClose={closeForm} focusSignal={focusSku} draftRef={draftRef} />}
+      <ConfirmDialog
+        isOpen={formOpen && discardFor !== null}
+        title="Discard the new product?"
+        text="What you typed has not been saved and will be lost."
+        cancelLabel="Keep editing"
+        confirmLabel="Discard"
+        onCancel={keepEditing}
+        onConfirm={discard}
+      />
       {editMatch !== null && <ProductEditPanel key={editRaw} id={editId} onClose={closeForm} />}
     </div>
   );

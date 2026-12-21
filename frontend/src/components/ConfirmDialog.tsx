@@ -38,16 +38,18 @@ interface Props {
   title: string;
   text: string;
   confirmLabel: string;
-  /** Cancel button, Escape. The scrim does nothing (isDismissable is false). */
+  /** Label of the safe button (it takes the focus). Default "Cancel". */
+  cancelLabel?: string;
+  /** Safe button, Escape. The scrim does nothing (isDismissable is false). */
   onCancel: () => void;
   onConfirm: () => void;
 }
 
 /**
- * Confirmation dialog (style guide 4.13): RAC ModalOverlay + Modal + Dialog with role="alertdialog". Cancel takes the
- * focus when it opens; RAC traps focus and gives it back to the opener when it closes.
+ * Confirmation dialog (style guide 4.13): RAC ModalOverlay + Modal + Dialog with role="alertdialog". The safe
+ * button takes the focus when it opens; RAC traps focus and gives it back to the opener when it closes.
  */
-export function ConfirmDialog({ isOpen, title, text, confirmLabel, onCancel, onConfirm }: Props) {
+export function ConfirmDialog({ isOpen, title, text, confirmLabel, cancelLabel = 'Cancel', onCancel, onConfirm }: Props) {
   const titleId = useId();
   const textId = useId();
   return (
@@ -76,7 +78,7 @@ export function ConfirmDialog({ isOpen, title, text, confirmLabel, onCancel, onC
           </p>
           <div data-testid="confirm-actions" {...stylex.props(s.actions)}>
             <Button autoFocus variant="secondary" size="field" data-testid="confirm-cancel" onPress={onCancel}>
-              Cancel
+              {cancelLabel}
             </Button>
             <Button variant="primary" size="field" data-testid="confirm-ok" onPress={onConfirm}>
               {confirmLabel}

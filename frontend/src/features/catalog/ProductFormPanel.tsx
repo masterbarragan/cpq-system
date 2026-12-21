@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { Form, Switch } from 'react-aria-components';
 import { categoriesKey, useCategories } from '../../api/categories';
 import { useCreateProduct } from '../../api/products';
@@ -17,9 +17,11 @@ import {
   defaultCategoryId,
   errorCount,
   firstInvalid,
+  hasUnsavedInput,
   mapServerIssues,
   toCreateBody,
   validate,
+  type DraftState,
   type FieldErrors,
   type FieldName,
   type FormValues,
@@ -32,10 +34,12 @@ interface Props {
   onClose: () => void;
   /** Changes when "+ New product" is pressed while the panel is already open: focus SKU again. */
   focusSignal?: number;
+  /** The page reads this at the moment of a row click: unsaved input? save running? (slice 024). Cleared on unmount. */
+  draftRef?: MutableRefObject<(() => DraftState) | null>;
 }
 
 /** "New product" side panel (slice 004). One validate(values), one server-error mapping, no price fields. */
-export function ProductFormPanel({ onClose, focusSignal = 0 }: Props) {
+export function ProductFormPanel({ onClose, focusSignal = 0, draftRef }: Props) {
   // Only active categories are offered (slice 007), and always re-read when the panel opens.
   const categories = useCategories('active', { refetchOnMount: 'always' });
   const queryClient = useQueryClient();
@@ -71,6 +75,21 @@ export function ProductFormPanel({ onClose, focusSignal = 0 }: Props) {
   useEffect(() => {
     valuesRef.current = values;
   });
+
+  // Raw input for the page's row-click check. Kept in a ref that the success reset also writes directly, so the page
+  // never reads a value the form has already thrown away. `inFlight` is set synchronously by submit().
+  const rawRef = useRef({ sku, name, isActive, choice });
+  useEffect(() => {
+    rawRef.current = { sku, name, isActive, choice };
+  });
+  useEffect(() => {
+    if (!draftRef) return;
+    const probe = (): DraftState => ({ dirty: hasUnsavedInput(rawRef.current), saving: inFlight.current });
+    draftRef.current = probe;
+    return () => {
+      if (draftRef.current === probe) draftRef.current = null;
+    };
+  }, [draftRef]);
 
   function focusField(field: FieldName) {
     const target = { sku: skuRef, name: nameRef, category: categoryRef, active: activeRef }[field].current;
@@ -136,6 +155,7 @@ export function ProductFormPanel({ onClose, focusSignal = 0 }: Props) {
     create.mutate(body, {
       onSuccess: (product) => {
         blurs.clearHeld();
+        rawRef.current = { sku: '', name: '', isActive: true, choice: null };
         setSku('');
         setName('');
         setChoice(null);
