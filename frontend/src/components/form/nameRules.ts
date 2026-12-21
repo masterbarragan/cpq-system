@@ -1,4 +1,4 @@
-/** Name rules shared by the product and category forms. Messages are part of the contract (backend/app/catalog/rules.py). */
+/** Name rules shared by the product, category and price book forms. Messages are part of the contract (backend/app/catalog/rules.py). */
 export const NAME_REQUIRED_MESSAGE = 'Name is required';
 export const NAME_INVALID_MESSAGE = 'Name contains invalid characters';
 export const nameTooLongMessage = (max: number) => `At most ${max} characters`;

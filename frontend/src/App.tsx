@@ -37,7 +37,10 @@ export function App({ client }: { client?: QueryClient }) {
                 <Route path=":id/edit" element={null} />
               </Route>
             </Route>
-            <Route path="price-books" element={<PriceBooksPage />} />
+            <Route path="price-books" element={<PriceBooksPage />}>
+              <Route index element={null} />
+              <Route path="new" element={null} />
+            </Route>
             <Route
               path="pricing"
               element={<PlaceholderPage testId="pricing-page" title="Pricing" sentence="Price calculation arrives in a later release." />}

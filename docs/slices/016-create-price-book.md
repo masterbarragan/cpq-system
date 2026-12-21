@@ -3,7 +3,8 @@ id: 016
 type: story
 epic: Price books
 title: Create a price book
-status: spec-approved
+status: committed
+approved_on: 2026-12-21
 jira: PLAY-94
 jira_epic: PLAY-91
 depends_on: [001, 002, 015]
@@ -84,7 +85,7 @@ uv run uvicorn app.main:app --reload --port 8000
 # from frontend/
 npm run dev
 ```
-App: http://localhost:5173/price-books · API docs: http://localhost:8000/docs · DB: `sqlite3 backend/cpq.db`. Run the API block in order; re-seed with `--reset` before the UI block so new ids start at 7 again.
+App: http://localhost:5173/price-books · API docs: http://localhost:8000/docs · DB: `sqlite3 backend/cpq.db`, or `uv run python -m sqlite3 cpq.db "<query>"` from `backend/`. SQL results are written as tuples; the sqlite3 shell shows them separated by `|`, with NULL as empty. Run the API block in order; re-seed with `--reset` before the UI block so new ids start at 7 again. "Upcoming" for books starting `2027-01-01` holds until 2026-12-31 (UTC); from 2027-01-01 they read "Current" (`current`).
 
 ### API
 | # | AC | Request | Expected status | Expected response |
@@ -114,17 +115,18 @@ App: http://localhost:5173/price-books · API docs: http://localhost:8000/docs �
 | A23 | AC6 | `POST` `{"name":"With currency","valid_from":"2027-01-01","currency":"USD"}` | 422 | `loc` `["body","currency"]` (extra field) |
 | A24 | AC3, AC5 | `POST` `{}` | 422 | 2 errors: `name` and `valid_from` |
 | A25 | AC1 | `GET /api/price-books/7` | 200 | `name` `Partner 2027` |
+| A26 | AC3, AC5 | `POST` `{"name":"","valid_from":"2027-06-01","valid_to":"2027-05-31"}` | 422 | 2 errors together: `name` "Name is required" and `valid_to` "Valid to must be on or after valid from" |
 
 ### Backend / SQL
 | # | AC | After step | Query | Expected |
 |---|---|---|---|---|
-| S1 | AC1 | A1 | `SELECT id, name, valid_from, valid_to, is_active, deactivated_at IS NULL, created_at = updated_at FROM price_books WHERE id = 7;` | `7|Partner 2027|2027-01-01|2027-12-31|1|1|1` |
-| S2 | AC2 | A3–A5 | `SELECT id, name, valid_from, valid_to IS NULL FROM price_books WHERE id IN (8, 9, 10) ORDER BY id;` | `8|Distributor 2027|2027-01-01|1`, `9|One day sale|2027-03-01|0`, `10|Explicit null end|2026-01-01|1`; and `SELECT valid_to FROM price_books WHERE id = 9;` → `2027-03-01` |
-| S3 | AC3 | A6–A10 | `SELECT id, name, length(name) FROM price_books WHERE id IN (11, 12) ORDER BY id;` and `SELECT COUNT(*) FROM price_books WHERE name = '' OR instr(name, char(0)) > 0;` | `11|Reseller 2027|13`, `12|ABCDEFGHIJ…|60` and `0` |
+| S1 | AC1 | A1 | `SELECT id, name, valid_from, valid_to, is_active, deactivated_at IS NULL, created_at = updated_at FROM price_books WHERE id = 7;` | `(7, 'Partner 2027', '2027-01-01', '2027-12-31', 1, 1, 1)` |
+| S2 | AC2 | A3–A5 | `SELECT id, name, valid_from, valid_to IS NULL FROM price_books WHERE id IN (8, 9, 10) ORDER BY id;` | `(8, 'Distributor 2027', '2027-01-01', 1)`, `(9, 'One day sale', '2027-03-01', 0)`, `(10, 'Explicit null end', '2026-01-01', 1)`; and `SELECT valid_to FROM price_books WHERE id = 9;` → `2027-03-01` |
+| S3 | AC3 | A6–A10 | `SELECT id, name, length(name) FROM price_books WHERE id IN (11, 12) ORDER BY id;` and `SELECT COUNT(*) FROM price_books WHERE name = '' OR instr(name, char(0)) > 0;` | `(11, 'Reseller 2027', 13)`, `(12, 'ABCDEFGHIJ…', 60)` and `0` |
 | S4 | AC4 | A11, A12 | `SELECT lower(name), COUNT(*) FROM price_books GROUP BY lower(name) HAVING COUNT(*) > 1;` | no rows |
 | S5 | AC5, AC6 | A13–A24 | `SELECT COUNT(*) FROM price_books;` and `SELECT COUNT(*) FROM price_books WHERE name IN ('No start', 'Bad month', 'Bad day', 'US format', 'Short', 'Datetime', 'Number', 'Bad end', 'Backwards', 'Inactive start', 'With currency');` | `12` (6 seed + A1, A3, A4, A5, A6, A9) and `0` |
 | S6 | AC1, AC6 | all API steps | `SELECT COUNT(*) FROM price_books WHERE id > 6 AND (is_active = 0 OR deactivated_at IS NOT NULL);` and `SELECT COUNT(*) FROM price_books WHERE valid_to IS NOT NULL AND valid_to < valid_from;` | `0` and `0` |
-| S7 | AC10 | U8 | `SELECT id, name, valid_from, valid_to, is_active FROM price_books WHERE lower(name) = 'partner 2027';` | exactly 1 row: `7|Partner 2027|2027-01-01|2027-12-31|1` |
+| S7 | AC10 | U8 | `SELECT id, name, valid_from, valid_to, is_active FROM price_books WHERE lower(name) = 'partner 2027';` | exactly 1 row: `(7, 'Partner 2027', '2027-01-01', '2027-12-31', 1)` |
 | S8 | AC8, AC9 | U3–U6 | `SELECT COUNT(*) FROM price_books;` | `6` (invalid and duplicate submits wrote nothing) |
 | S9 | AC10 | U9 | `SELECT COUNT(*) FROM price_books WHERE name = 'QA Cancel';` | `0` |
 | S10 | AC7, AC11, AC12 | U1, U11, U12 | `SELECT COUNT(*) FROM price_books;` | unchanged from the step before (opening the form or the empty state writes nothing) |
@@ -141,13 +143,15 @@ Run `uv run python -m app.seed --reset` first.
 | U5 | AC3 | Type 61 characters in Name, press Tab | "At most 60 characters" |
 | U6 | AC9 | Name `standard`, Valid from `2027-01-01`, clear Valid to, Save | Under Name "Price book Standard already exists"; banner "1 field needs fixing"; focus in Name; still 6 rows |
 | U7 | AC4 | Name `Partner (RETIRED)`, Save | "Price book Partner (retired) already exists" |
-| U8 | AC10 | Name `Partner 2027`, Valid from `2027-01-01`, Valid to `2027-12-31`, Save | Banner "Price book Partner 2027 created"; form empty again; new row `Partner 2027 | 2027-01-01 | 2027-12-31 | Upcoming | Active` between "Partner (retired)" and "QA display cases"; "7 price books"; 02 sub-label "7 price books" |
+| U8 | AC10 | Name `Partner 2027`, Valid from `2027-01-01`, Valid to `2027-12-31`, Save | Banner "Price book Partner 2027 created"; form empty again; new row Partner 2027, `2027-01-01`, `2027-12-31`, Upcoming, Active between "Partner (retired)" and "QA display cases"; "7 price books"; 02 sub-label "7 price books" |
 | U9 | AC10 | Type Name `QA Cancel`, click "Cancel" | Panel closes, URL `/price-books`, focus on "+ New price book", no new row |
 | U10 | AC2 | "+ New price book", Name `Distributor 2027`, Valid from `2027-01-01`, Valid to empty, Save | Banner "Price book Distributor 2027 created"; row shows "Open-ended" and "Upcoming"; "8 price books" |
 | U11 | AC11 | Stop the API, `uv run python -m app.seed --reset --empty`, start it, open `/price-books` | Empty state "No price books yet" now has "+ New price book"; clicking it opens the form. Re-seed with `--reset` afterwards |
 | U12 | AC12 | Open `/price-books/new`, show errors (U2), run the **axe DevTools** extension in dark and light (automated: `vitest-axe`) | 0 violations |
 | U13 | AC7 | Open `http://localhost:5173/price-books/new` directly, press Escape | The panel opens from the URL; Escape closes it |
 | U14 | AC10 | DevTools › Network › "3G". Fill a valid book, click "Save", try typing and Escape while it saves | Nothing changes until the save ends; exactly one `POST`; then the success banner. Turn throttling off |
+| U15 | AC8 | On an empty form: Valid from `2027-06-01`, Valid to `2027-05-31`, press Tab. Then change only Valid from to `2027-05-01` | The error under Valid to appears, then disappears as soon as Valid from is a complete, earlier date |
+| U16 | AC7 | Stop the API and open `http://localhost:5173/price-books/new`; start the API again afterwards | The list shows "Could not load price books"; the panel still opens with focus in Name, and "Cancel" closes it |
 
 ## Definition of Done
 - [ ] Migration + API + UI implemented, matching the contract

@@ -1,5 +1,5 @@
-import { useQuery } from '@tanstack/react-query';
-import { getJson } from './request';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { getJson, sendJson } from './request';
 
 /** Computed by the API from today's UTC date; never derived in the browser. */
 export type PriceBookValidity = 'current' | 'upcoming' | 'expired';
@@ -23,6 +23,13 @@ export interface PriceBookList {
   total: number;
 }
 
+/** `POST /api/price-books` body; `valid_to: null` = open-ended. */
+export interface PriceBookInput {
+  name: string;
+  valid_from: string;
+  valid_to: string | null;
+}
+
 export const priceBooksKey = ['price-books'] as const;
 export const priceBookListKey = [...priceBooksKey, 'list'] as const;
 
@@ -33,4 +40,18 @@ export function fetchPriceBooks(signal?: AbortSignal): Promise<PriceBookList> {
 /** Every price book, active or not, in the API's order. Shared by the Price books page and the stepper. */
 export function usePriceBooks() {
   return useQuery({ queryKey: priceBookListKey, queryFn: ({ signal }) => fetchPriceBooks(signal) });
+}
+
+/** Creates a book; the list (shared with the stepper) is read again, whatever the outcome. */
+export function useCreatePriceBook() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: PriceBookInput) => sendJson<PriceBook>('POST', '/api/price-books', input),
+    // Offline must reach the "not reachable" banner, not pause the mutation and leave the form locked.
+    networkMode: 'always',
+    onSettled: () => {
+      // A first load still in flight may predate the write, and invalidating alone would reuse it: cancel it first.
+      void queryClient.cancelQueries({ queryKey: priceBooksKey }).then(() => queryClient.invalidateQueries({ queryKey: priceBooksKey }));
+    },
+  });
 }

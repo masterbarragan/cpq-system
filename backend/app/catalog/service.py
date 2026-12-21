@@ -6,7 +6,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.catalog.models import Category, PriceBook, Product, ProductChange, utcnow
-from app.catalog.schemas import CategoryCreate, CategoryUpdate, ProductCreate, ProductUpdate
+from app.catalog.schemas import (
+    CategoryCreate,
+    CategoryUpdate,
+    PriceBookCreate,
+    ProductCreate,
+    ProductUpdate,
+)
 
 LIKE_ESCAPE = "\\"
 
@@ -95,6 +101,7 @@ def list_products(
 
 PG_SKU_CONSTRAINT = "products_sku_key"
 CATEGORY_NAME_INDEX = "ux_categories_name_ci"
+PRICE_BOOK_NAME_INDEX = "ux_price_books_name_ci"
 MAX_INT4 = 2**31 - 1
 
 CategoryRow = tuple[Category, int]
@@ -205,14 +212,19 @@ def _find_category_by_name(
     return None
 
 
-def _is_category_name_violation(exc: IntegrityError) -> bool:
-    """True only for the unique index on lower(categories.name)."""
+def _is_index_violation(exc: IntegrityError, index: str) -> bool:
+    """True only for a violation of the unique expression index `index`."""
     orig = exc.orig
     constraint = getattr(getattr(orig, "diag", None), "constraint_name", None)  # psycopg
     if constraint is not None:
-        return constraint == CATEGORY_NAME_INDEX
+        return constraint == index
     # SQLite: "UNIQUE constraint failed: index 'ux_categories_name_ci'"
-    return str(orig).strip() == f"UNIQUE constraint failed: index '{CATEGORY_NAME_INDEX}'"
+    return str(orig).strip() == f"UNIQUE constraint failed: index '{index}'"
+
+
+def _is_category_name_violation(exc: IntegrityError) -> bool:
+    """True only for the unique index on lower(categories.name)."""
+    return _is_index_violation(exc, CATEGORY_NAME_INDEX)
 
 
 def _stored_name_after_conflict(session: Session, name: str, exclude_id: int | None) -> str:
@@ -450,4 +462,59 @@ def get_price_book(session: Session, price_book_id: int) -> PriceBook:
     book = session.get(PriceBook, price_book_id) if _in_int4(price_book_id) else None
     if book is None:
         raise PriceBookNotFoundError(price_book_id)
+    return book
+
+
+class DuplicatePriceBookNameError(Exception):
+    """`name` is the name stored in the database, not the one submitted."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(name)
+        self.name = name
+
+
+def _find_price_book_by_name(session: Session, name: str) -> PriceBook | None:
+    """Price book whose name equals `name` ignoring case, active or not. Compared in Python for
+    the same reason as `_find_category_by_name`."""
+    key = name.lower()
+    for book in session.scalars(select(PriceBook).order_by(PriceBook.id)):
+        if book.name.lower() == key:
+            return book
+    return None
+
+
+def _stored_price_book_name_after_conflict(session: Session, name: str) -> str:
+    """Name of the row that won a race (looked up after rollback); falls back to `name`."""
+    found = _find_price_book_by_name(session, name)
+    if found is None:
+        stmt = select(PriceBook).where(func.lower(PriceBook.name) == func.lower(name))
+        found = session.scalars(stmt.order_by(PriceBook.id)).first()
+    return found.name if found is not None else name
+
+
+def create_price_book(session: Session, data: PriceBookCreate) -> PriceBook:
+    """Insert an active price book. The unique index on lower(name) decides races."""
+    existing = _find_price_book_by_name(session, data.name)
+    if existing is not None:
+        raise DuplicatePriceBookNameError(existing.name)
+    now = utcnow()
+    book = PriceBook(
+        name=data.name,
+        valid_from=data.valid_from,
+        valid_to=data.valid_to,
+        is_active=True,
+        created_at=now,
+        updated_at=now,
+        deactivated_at=None,
+    )
+    session.add(book)
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        if _is_index_violation(exc, PRICE_BOOK_NAME_INDEX):
+            raise DuplicatePriceBookNameError(
+                _stored_price_book_name_after_conflict(session, data.name)
+            ) from exc
+        raise
     return book

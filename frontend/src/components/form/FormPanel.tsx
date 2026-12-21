@@ -23,7 +23,7 @@ interface Props {
 }
 
 /**
- * Side-panel shell shared by the product and category forms (slice 004, 007; the product edit form of 005 builds
+ * Side-panel shell shared by the product, category and price book forms (slice 004, 007; the product edit form of 005 builds
  * on it): title, one always-mounted live region for the success message, the error banner, Escape to close.
  */
 export function FormPanel({ testId, title, saved, errorCount, showCount, formError, pending, onClose, onPointerDownCapture, children }: Props) {

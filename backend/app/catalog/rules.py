@@ -87,3 +87,30 @@ def price_book_validity(valid_from: date, valid_to: date | None, today: date) ->
 
 def price_book_not_found_message(price_book_id: int) -> str:
     return f"Price book {price_book_id} not found"
+
+
+# --- Price books: create (slice 016) ---
+
+PRICE_BOOK_NAME_MAX_LENGTH = 60
+PRICE_BOOK_NAME_TOO_LONG_MESSAGE = "At most 60 characters"
+VALID_FROM_REQUIRED_MESSAGE = "Valid from is required"
+DATE_FORMAT_MESSAGE = "Enter a date as YYYY-MM-DD"
+DATE_ORDER_MESSAGE = "Valid to must be on or after valid from"
+
+# Explicit [0-9] (\d matches non-ASCII digits) and fullmatch ($ allows a trailing newline).
+_ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def parse_iso_date(value: object) -> date | None:
+    """The date when `value` is a string of exactly ``YYYY-MM-DD`` naming a real calendar day,
+    otherwise None."""
+    if not isinstance(value, str) or _ISO_DATE.fullmatch(value) is None:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def duplicate_price_book_message(name: str) -> str:
+    return f"Price book {name} already exists"

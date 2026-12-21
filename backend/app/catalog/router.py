@@ -12,6 +12,7 @@ from app.catalog.rules import (
     category_not_found_message,
     category_state_message,
     duplicate_category_message,
+    duplicate_price_book_message,
     duplicate_sku_message,
     price_book_not_found_message,
     price_book_validity,
@@ -25,6 +26,7 @@ from app.catalog.schemas import (
     CategoryUpdate,
     ErrorResponse,
     MessageResponse,
+    PriceBookCreate,
     PriceBookList,
     PriceBookOut,
     ProductChangeList,
@@ -558,4 +560,89 @@ def get_price_book(
         raise HTTPException(
             status_code=404, detail=price_book_not_found_message(price_book_id)
         ) from None
+    return _price_book_out(book, service.utc_today())
+
+
+_EXAMPLE_NEW_PRICE_BOOK = {
+    "id": 7,
+    "name": "Partner 2027",
+    "valid_from": "2027-01-01",
+    "valid_to": "2027-12-31",
+    "validity": "upcoming",
+    "is_active": True,
+    "created_at": "2026-12-17T10:00:00Z",
+    "updated_at": "2026-12-17T10:00:00Z",
+    "deactivated_at": None,
+}
+
+
+@price_books_router.post(
+    "",
+    response_model=PriceBookOut,
+    status_code=201,
+    responses={
+        201: {"content": {"application/json": {"example": _EXAMPLE_NEW_PRICE_BOOK}}},
+        409: {
+            "model": ErrorResponse,
+            "description": "Another price book (active or inactive) has this name, ignoring "
+            "case. The message quotes the stored name.",
+            "content": {
+                "application/json": {
+                    "example": {
+                        "detail": [
+                            {
+                                "loc": ["body", "name"],
+                                "msg": "Price book Standard already exists",
+                                "type": "duplicate",
+                            }
+                        ]
+                    }
+                }
+            },
+        },
+        422: {
+            "model": ErrorResponse,
+            "description": "Validation errors, one item per field (all returned together): "
+            '"Name is required", "Name contains invalid characters", "At most 60 characters", '
+            '"Valid from is required", "Enter a date as YYYY-MM-DD", "Valid to must be on or '
+            'after valid from", or an unknown field.',
+            "content": {
+                "application/json": {
+                    "example": {
+                        "detail": [
+                            {
+                                "loc": ["body", "name"],
+                                "msg": "Name is required",
+                                "type": "value_error",
+                            },
+                            {
+                                "loc": ["body", "valid_from"],
+                                "msg": "Valid from is required",
+                                "type": "value_error",
+                            },
+                        ]
+                    }
+                }
+            },
+        },
+    },
+)
+def create_price_book(
+    payload: PriceBookCreate, session: SessionDep, response: Response
+) -> PriceBookOut:
+    """Create an empty, active price book."""
+    try:
+        book = service.create_price_book(session, payload)
+    except service.DuplicatePriceBookNameError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=[
+                {
+                    "loc": ["body", "name"],
+                    "msg": duplicate_price_book_message(exc.name),
+                    "type": "duplicate",
+                }
+            ],
+        ) from None
+    response.headers["Location"] = f"/api/price-books/{book.id}"
     return _price_book_out(book, service.utc_today())

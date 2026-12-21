@@ -118,13 +118,13 @@ describe('stepper sub-label (AC6)', () => {
 });
 
 describe('empty, loading and error states (AC7, AC8)', () => {
-  it('shows the empty state without a button, "0 price books" in the count and the stepper', async () => {
+  it('shows the empty state with a "+ New price book" button, "0 price books" in the count and the stepper', async () => {
     mockBooks(() => priceBooksResponse(priceBookList([])));
     renderApp('/price-books');
     const empty = await screen.findByTestId('empty-state');
     expect(within(empty).getByText('No price books yet')).toBeInTheDocument();
     expect(within(empty).getByText('Price books you create will appear here.')).toBeInTheDocument();
-    expect(within(empty).queryByRole('button')).toBeNull();
+    expect(within(empty).getByRole('button', { name: '+ New price book' })).toBeInTheDocument();
     expect(screen.getByTestId('price-book-count')).toHaveTextContent('0 price books');
     await waitFor(() => expect(sub()).toHaveTextContent('0 price books'));
   });
@@ -180,12 +180,12 @@ describe('accessibility (AC10)', () => {
     expect(await axe(container, AXE_OPTIONS)).toHaveNoViolations();
   });
 
-  it('Tab reaches the 3 steps, the 2 toggles and the table as one stop; arrows move inside', async () => {
+  it('Tab reaches the 3 steps, the 2 toggles, the toolbar button and the table as one stop; arrows move inside', async () => {
     mockFetchOk();
     const user = userEvent.setup();
     renderApp('/price-books');
     const grid = await table();
-    for (const id of ['step-catalog', 'step-price-books', 'step-pricing', 'toggle-theme', 'toggle-density']) {
+    for (const id of ['step-catalog', 'step-price-books', 'step-pricing', 'toggle-theme', 'toggle-density', 'new-price-book']) {
       await user.tab();
       await waitFor(() => expect(screen.getByTestId(id)).toHaveFocus());
     }

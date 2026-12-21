@@ -174,6 +174,67 @@ def test_price_books_index_check_and_order(migrated: str) -> None:
         engine.dispose()
 
 
+def test_create_price_book_id_dates_and_409(migrated: str) -> None:
+    c = _pg_client(migrated)
+    body = {"name": "Partner 2027", "valid_from": "2027-01-01", "valid_to": "2027-12-31"}
+    r = c.post("/api/price-books", json=body)
+    assert (r.status_code, r.json()["id"]) == (201, 7)
+    assert r.headers["location"] == "/api/price-books/7"
+    assert r.json()["created_at"] == r.json()["updated_at"]
+    for name, stored in [
+        ("standard", "Standard"),
+        ("  partner (RETIRED) ", "Partner (retired)"),
+        ("PARTNER 2027", "Partner 2027"),
+    ]:
+        r = c.post("/api/price-books", json={**body, "name": name})
+        assert (r.status_code, r.json()) == (409, _pg_book_duplicate(stored))
+    # Unicode: the Python-side lookup gives the same answer as on SQLite
+    assert c.post("/api/price-books", json={**body, "name": "Élan"}).json()["id"] == 8
+    r = c.post("/api/price-books", json={**body, "name": "élan"})
+    assert (r.status_code, r.json()) == (409, _pg_book_duplicate("Élan"))
+    # the ends of the date range and a NUL byte never reach the database as errors
+    r = c.post(
+        "/api/price-books",
+        json={"name": "Range", "valid_from": "0001-01-01", "valid_to": "9999-12-31"},
+    )
+    assert (r.status_code, r.json()["valid_from"], r.json()["valid_to"]) == (
+        201,
+        "0001-01-01",
+        "9999-12-31",
+    )
+    assert c.post("/api/price-books", json={**body, "name": "a\u0000b"}).status_code == 422
+    assert _scalar(migrated, "SELECT COUNT(*) FROM price_books") == 9
+    assert _scalar(migrated, "SELECT COUNT(*) FROM price_books WHERE created_at <> updated_at") == 0
+
+
+def test_price_book_index_violation_translated_when_lookup_misses(
+    migrated: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.catalog import service
+
+    c = _pg_client(migrated)
+    monkeypatch.setattr(service, "_find_price_book_by_name", lambda *a, **k: None)
+    r = c.post("/api/price-books", json={"name": "STANDARD", "valid_from": "2027-01-01"})
+    # the stored name is looked up again after the rollback (SQL lower() fallback)
+    assert (r.status_code, r.json()) == (409, _pg_book_duplicate("Standard"))
+    assert _scalar(migrated, "SELECT COUNT(*) FROM price_books") == 6
+    r = c.post("/api/price-books", json={"name": "After race", "valid_from": "2027-01-01"})
+    assert r.status_code == 201  # the connection is usable; the failed insert used up id 7
+    assert r.json()["id"] == 8
+
+
+def _pg_book_duplicate(name: str) -> dict:
+    return {
+        "detail": [
+            {
+                "loc": ["body", "name"],
+                "msg": f"Price book {name} already exists",
+                "type": "duplicate",
+            }
+        ]
+    }
+
+
 def test_seed_reset_empty_sets_product_sequence_to_one(migrated: str) -> None:
     engine = make_engine(migrated)
     try:

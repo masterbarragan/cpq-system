@@ -9,6 +9,7 @@ from pydantic import (
     StrictBool,
     StrictInt,
     StrictStr,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -17,14 +18,20 @@ from pydantic_core import PydanticCustomError
 from app.catalog.rules import (
     CATEGORY_NAME_MAX_LENGTH,
     CATEGORY_NAME_TOO_LONG_MESSAGE,
+    DATE_FORMAT_MESSAGE,
+    DATE_ORDER_MESSAGE,
     NAME_INVALID_MESSAGE,
     NAME_MAX_LENGTH,
     NAME_REQUIRED_MESSAGE,
     NAME_TOO_LONG_MESSAGE,
+    PRICE_BOOK_NAME_MAX_LENGTH,
+    PRICE_BOOK_NAME_TOO_LONG_MESSAGE,
     SKU_MESSAGE,
+    VALID_FROM_REQUIRED_MESSAGE,
     Validity,
     has_invalid_name_chars,
     is_valid_sku,
+    parse_iso_date,
 )
 
 
@@ -116,15 +123,28 @@ class PriceBookList(BaseModel):
     total: int
 
 
-def _clean_category_name(value: str) -> str:
+def _clean_name(value: str, max_length: int, too_long_message: str) -> str:
+    """Name rules shared by categories and price books: trimmed, required, no control
+    characters, limited length."""
     value = value.strip()
     if not value:
         raise PydanticCustomError("value_error", NAME_REQUIRED_MESSAGE)
     if has_invalid_name_chars(value):
         raise PydanticCustomError("value_error", NAME_INVALID_MESSAGE)
-    if len(value) > CATEGORY_NAME_MAX_LENGTH:
-        raise PydanticCustomError("value_error", CATEGORY_NAME_TOO_LONG_MESSAGE)
+    if len(value) > max_length:
+        raise PydanticCustomError("value_error", too_long_message)
     return value
+
+
+def _clean_category_name(value: str) -> str:
+    return _clean_name(value, CATEGORY_NAME_MAX_LENGTH, CATEGORY_NAME_TOO_LONG_MESSAGE)
+
+
+def _parse_date(value: object) -> date:
+    parsed = parse_iso_date(value)
+    if parsed is None:
+        raise PydanticCustomError("value_error", DATE_FORMAT_MESSAGE)
+    return parsed
 
 
 class CategoryCreate(BaseModel):
@@ -151,6 +171,70 @@ class CategoryUpdate(BaseModel):
     @classmethod
     def _check_name(cls, value: str) -> str:
         return _clean_category_name(value)
+
+
+class PriceBookCreate(BaseModel):
+    """Body of POST /api/price-books. New price books are always active; extra fields are
+    rejected."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "examples": [
+                {"name": "Partner 2027", "valid_from": "2027-01-01", "valid_to": "2027-12-31"}
+            ]
+        },
+    )
+
+    name: StrictStr = Field(description="Trimmed; 1-60 characters; unique ignoring case.")
+    valid_from: date = Field(description="First day, inclusive: YYYY-MM-DD.")
+    valid_to: date | None = Field(
+        default=None,
+        description="Last day, inclusive: YYYY-MM-DD, on or after valid_from. "
+        "Omitted or null: open-ended.",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _missing_as_null(cls, data: object) -> object:
+        """A missing required field gets the same message as a null one, not "Field required"."""
+        if isinstance(data, dict):
+            return {"name": None, "valid_from": None, **data}
+        return data
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _require_name(cls, value: object) -> object:
+        if value is None:
+            raise PydanticCustomError("value_error", NAME_REQUIRED_MESSAGE)
+        return value
+
+    @field_validator("name")
+    @classmethod
+    def _check_name(cls, value: str) -> str:
+        return _clean_name(value, PRICE_BOOK_NAME_MAX_LENGTH, PRICE_BOOK_NAME_TOO_LONG_MESSAGE)
+
+    @field_validator("valid_from", mode="before")
+    @classmethod
+    def _check_valid_from(cls, value: object) -> date:
+        if value is None:
+            raise PydanticCustomError("value_error", VALID_FROM_REQUIRED_MESSAGE)
+        return _parse_date(value)
+
+    @field_validator("valid_to", mode="before")
+    @classmethod
+    def _check_valid_to(cls, value: object) -> date | None:
+        return None if value is None else _parse_date(value)
+
+    @field_validator("valid_to")
+    @classmethod
+    def _check_date_order(cls, value: date | None, info: ValidationInfo) -> date | None:
+        # A field validator, not a model one: it is reported together with a bad name.
+        # `info.data` has valid_from only when that field is itself valid.
+        valid_from = info.data.get("valid_from")
+        if value is not None and valid_from is not None and value < valid_from:
+            raise PydanticCustomError("value_error", DATE_ORDER_MESSAGE)
+        return value
 
 
 class ProductCreate(BaseModel):

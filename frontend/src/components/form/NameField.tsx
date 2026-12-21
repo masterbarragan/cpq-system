@@ -16,7 +16,7 @@ interface Props {
   inputRef?: Ref<HTMLInputElement>;
 }
 
-/** The Name text field of the product and category forms: same labels, hint, error slot and test ids. */
+/** The Name text field of the product, category and price book forms: same labels, hint, error slot and test ids. */
 export function NameField({ value, onChange, onBlur, error, hint, isReadOnly, inputRef }: Props) {
   return (
     <TextField

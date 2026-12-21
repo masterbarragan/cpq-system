@@ -3,6 +3,7 @@ import { useRef } from 'react';
 import { Cell, Column, Row, Table, TableBody, TableHeader } from 'react-aria-components';
 import type { PriceBook, PriceBookValidity } from '../../api/priceBooks';
 import { StatusBadge } from '../../components/Badge';
+import { Button } from '../../components/Button';
 import { StateBlock } from '../../components/StateBlock';
 import { useStaticAscending } from '../../components/useStaticAscending';
 import { color, density, space } from '../../design/tokens.stylex';
@@ -30,7 +31,7 @@ export const PRICE_BOOK_SKELETON: readonly SkeletonColumn[] = [
  * Price book table (style guide 4.3, fixed order by name): static "↑", no sorting. One Tab stop (grid); rows have no
  * action until the detail page exists (slice 017).
  */
-export function PriceBookTable({ priceBooks }: { priceBooks: readonly PriceBook[] }) {
+export function PriceBookTable({ priceBooks, onNewPriceBook }: { priceBooks: readonly PriceBook[]; onNewPriceBook: () => void }) {
   const tableRef = useRef<HTMLTableElement>(null);
   useStaticAscending(tableRef, 'price-book-col-name');
   return (
@@ -57,7 +58,13 @@ export function PriceBookTable({ priceBooks }: { priceBooks: readonly PriceBook[
       </TableHeader>
       <TableBody
         items={priceBooks}
-        renderEmptyState={() => <StateBlock data-testid="empty-state" title="No price books yet" text="Price books you create will appear here." />}
+        renderEmptyState={() => (
+          <StateBlock data-testid="empty-state" title="No price books yet" text="Price books you create will appear here.">
+            <Button variant="primary" data-testid="empty-new-price-book" onPress={onNewPriceBook}>
+              + New price book
+            </Button>
+          </StateBlock>
+        )}
       >
         {(b) => (
           <Row id={b.id} data-testid={`price-book-row-${b.id}`} {...stylex.props(rowMarker, t.tr, ui.focusRingInset)}>
