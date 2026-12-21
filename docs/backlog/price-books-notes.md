@@ -70,7 +70,8 @@ Client validation: regex on the string (`^\d+(\.\d{1,4})?$`), never `parseFloat`
 ## Display and rounding edge cases (display only; the stored value is never rounded)
 
 Display rounds ROUND_HALF_UP to the currency's minor units, formatting the API **string** with
-`Intl.NumberFormat('en-US', { minimumFractionDigits: n, maximumFractionDigits: n })`. A dotted underline + tooltip
+`Intl.NumberFormat('en-US', { minimumFractionDigits: n, maximumFractionDigits: n })` (superseded by spike 014: a
+string-only formatter `frontend/src/lib/money.ts`, `n` from `GET /api/currencies`). A dotted underline + tooltip
 "`<exact> <currency> exact`" (hover **and** keyboard focus, never `title`) appears only when the display differs from
 the exact value.
 
@@ -92,9 +93,13 @@ line total) is separate and must be specified with its own examples.
 
 SQLAlchemy `Numeric` on SQLite may store values as REAL, which cannot hold `99999999999999.9999` exactly.
 Requirement: values must round-trip exactly on SQLite and stay `Numeric(18, 4)` on PostgreSQL (e.g. a
-`TypeDecorator` that stores TEXT on SQLite and sorts with a numeric cast). SQL checks should use
-`printf('%.4f', col)` so they read the same whether SQLite stores NUMERIC or TEXT. If backend-dev finds this
+`TypeDecorator` that stores TEXT on SQLite and sorts with a numeric cast). If backend-dev finds this
 non-trivial, it should be a short spike at the start of the Price books epic.
+
+**Resolved by spike 014** (`docs/spikes/014-exact-money.md`): `Money` TypeDecorator (`VARCHAR(24)` text on SQLite,
+`NUMERIC(18, 4)` on Postgres). QA SQL checks use the plain column, `SELECT list_price, typeof(list_price)`
+(e.g. `3150.4950|text`; on Postgres `pg_typeof`, `numeric`). **Do not use `printf('%.4f', col)`**: it goes through a
+float and prints `100000000000000.0000` for `99999999999999.9999`.
 
 ## Open questions carried over (unanswered)
 

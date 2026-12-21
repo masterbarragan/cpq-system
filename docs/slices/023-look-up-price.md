@@ -17,7 +17,7 @@ The pricing engine's first "List" step needs one thing from price books: **the l
 - makes the validity dates and active flags of 015–022 visible and testable in one place;
 - keeps the engine pure: the pricing service will call this lookup to load data, then pass the `list_price` to `backend/app/pricing/`.
 
-It is a read-only lookup. It returns the stored value **unrounded** (4 decimals); rounding stays the engine's single final step.
+It is a read-only lookup. It returns the stored value **unrounded** (4 decimals): the stored `Decimal` read through the `Money` type and serialised by spike 014's `MoneyOut` (always plain notation with 4 decimals); rounding stays the engine's single final step.
 
 ## User story
 As a **pricing manager**, I want to check which list price a product would get from a price book in a currency on a given date, and why there is none when there isn't, so that I can verify a book before the pricing engine and quotes rely on it.
@@ -58,7 +58,7 @@ The lookup returns stored values; rounding to minor units happens only in the Pr
 | Inactive price | Standard, SRV-R740-01, EUR, 2026-12-17 | `no_price` | no price |
 
 ## Data model changes
-None. The lookup reads `price_books`, `price_book_entries`, `products`, `currencies`. The service function (e.g. `catalog`/`price_books` service `lookup_list_price(book_id, product_id, currency, on) -> LookupResult`) is the one the Pricing epic will call.
+None. The lookup reads `price_books`, `price_book_entries`, `products`, `currencies`. The service function (e.g. `catalog`/`price_books` service `lookup_list_price(book_id, product_id, currency, on) -> LookupResult`) is the one the Pricing epic will call. It selects one row by book, product and currency (`=` only) and never filters, orders or aggregates `list_price` in SQL (`>`/`<`/`MAX`/`ORDER BY` are wrong on SQLite's text storage, spike 014 Q6); `LookupResult.list_price` is a `Decimal`.
 
 ## API contract
 
@@ -87,7 +87,7 @@ None. The lookup reads `price_books`, `price_book_entries`, `products`, `currenc
   "currency": "USD", "on": "2026-12-17",
   "price_id": null, "list_price": null }
 ```
-`reason` ∈ `price_book_inactive`, `outside_validity`, `product_inactive`, `no_price` (AC3 order).
+`reason` ∈ `price_book_inactive`, `outside_validity`, `product_inactive`, `no_price` (AC3 order). `list_price` is a `MoneyOut` string (or null), never a JSON number.
 
 | Case | Status | Body |
 |---|---|---|
@@ -111,7 +111,7 @@ None. The lookup reads `price_books`, `price_book_entries`, `products`, `currenc
 |                                                                     | From Standard on 2026-12-17         |
 ```
 - "Check a price" secondary button (`data-testid="check-price"`) → `/price-books/:id/check`; panel `lookup-form`, H2 "Check a price". Product select from `GET /api/products` (all, SKU order; inactive with " (inactive)"), Currency from `GET /api/currencies`, Date `field-on` (same date field as 016). Primary "Check" (`lookup-submit`); "Close" secondary / Escape closes.
-- Result area `lookup-result` (`role="status"`, always mounted): found → "List price" + `Money`/`PrecisionValue` + currency + "From {book} on {date}"; not found → "No price" (h3) + `message` text in `text` colour (it is information, not an error). 404 / network errors use the error banner (`error-banner`).
+- Result area `lookup-result` (`role="status"`, always mounted): found → "List price" + `Money`/`PrecisionValue` (formatted by 017's string-only `frontend/src/lib/money.ts`, minor units from `GET /api/currencies`) + currency + "From {book} on {date}"; not found → "No price" (h3) + `message` text in `text` colour (it is information, not an error). 404 / network errors use the error banner (`error-banner`).
 - The result is cleared when any input changes. Nothing is cached across books.
 
 ## QA test steps
@@ -125,7 +125,7 @@ uv run uvicorn app.main:app --reload --port 8000
 # from frontend/
 npm run dev
 ```
-App: http://localhost:5173/price-books/1 · API docs: http://localhost:8000/docs · DB: `sqlite3 backend/cpq.db`. Base URL below: `L = /api/price-books/{id}/price-lookup`. All calls pass `on` explicitly except A16, so results don't depend on today's date.
+App: http://localhost:5173/price-books/1 · API docs: http://localhost:8000/docs · DB: `sqlite3 backend/cpq.db`. Base URL below: `L = /api/price-books/{id}/price-lookup`. All calls pass `on` explicitly except A16, so results don't depend on today's date. SQL uses spike 014's idiom: `SELECT list_price` returns the exact 4-decimal text (never `printf('%.4f', …)`); to check the storage type add `typeof(list_price)` (`text`), or on Postgres `pg_typeof(list_price)` (`numeric`), e.g. id 6 → `3150.4950|text` / `3150.4950 | numeric`.
 
 Before the API block note `SELECT (SELECT MAX(updated_at) FROM price_books), (SELECT MAX(updated_at) FROM price_book_entries), (SELECT MAX(updated_at) FROM products);` (T0).
 

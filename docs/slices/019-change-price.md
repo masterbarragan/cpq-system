@@ -19,7 +19,7 @@ As a **pricing manager**, I want to correct the list price of an existing price,
 - **AC2 (only the amount is editable):** The body takes exactly one field, `list_price`. Missing (`{}`) → `422` "Price is required" on `loc ["body","list_price"]`. Any other field (`product_id`, `currency`, `is_active`, `price_book_id`) → `422` (extra field); to price another product or currency, add a new price (018).
 - **AC3 (same input rules as 018):** `list_price` follows 018 AC3 in the same order with the same messages (e.g. `"-1"` → "Price cannot be negative", JSON number `1300` → `Price must be a string, e.g. "1249.99"`, `"12.34567"` → "At most 4 decimal places"); nothing is written on a `422`.
 - **AC4 (no-op):** A value numerically equal to the stored one (`"1299.9950"`, `"1299.995"` or `"01299.995"` after AC1) → `200` with the unchanged price and **no write** (`updated_at` unchanged).
-- **AC5 (any price can be changed):** Inactive prices (`PATCH /api/price-books/1/prices/11 {"list_price": "1175.00"}` → `200`, still `is_active` false), prices of inactive products (price 4, `SRV-EDGE-02` → `200`) and prices in inactive books (`PATCH /api/price-books/4/prices/20 {"list_price": "989.00"}` → `200`) can be changed. Zero is allowed (`"0"` → `"0.0000"`).
+- **AC5 (any price can be changed):** Inactive prices (`PATCH /api/price-books/1/prices/11 {"list_price": "1175.00"}` → `200`, still `is_active` false), prices of inactive products (price 4, `SRV-EDGE-02` → `200`) and prices in inactive books (`PATCH /api/price-books/4/prices/20 {"list_price": "989.00"}` → `200`) can be changed. Zero is allowed (`"0"` or `"-0.00"` → `"0.0000"`).
 - **AC6 (not found):** A price id that doesn't exist or belongs to another book → `404 {"detail": "Price 5 not found in price book 2"}`; unknown book → `404 {"detail": "Price book 99 not found"}`. `PATCH` never creates a price.
 - **AC7 (open from the table):** On `/price-books/1`, clicking the row `SRV-R740-01 USD` (or arrow keys + Enter) opens the side panel "Edit price" at `/price-books/1/prices/5/edit` showing Product `SRV-R740-01 — Rack Server R740, 2x Xeon Silver, 128 GB` and Currency `USD — US dollar` as read-only text, List price prefilled with the exact API value `1250.0000` (DM Mono, right-aligned, "USD" after it), and the status badge "Active". "Save" is disabled until the List price text differs from the loaded text. The edited row is marked (style guide §4.3: tint, accent bar, `aria-current="true"`).
 - **AC8 (save):** Changing List price to `1299.995` and pressing "Save" shows the banner "Price for SRV-R740-01 in USD updated", the field then shows `1299.9950`, "Save" is disabled again, and the table row shows `1,300.00` with a dotted underline and the tooltip "1,299.9950 USD exact".
@@ -63,7 +63,7 @@ None. `updated_at` = now (UTC) only when the value changes (AC4).
 | price not in book | 404 | `{"detail":"Price 5 not found in price book 2"}` |
 | unknown book | 404 | `{"detail":"Price book 99 not found"}` |
 
-`extra="forbid"`; the `list_price` validator is 018's. Equality for AC4 is a `Decimal` comparison of the quantised values in the service (never a string or float comparison).
+`extra="forbid"`; the `list_price` validator is 018's (`PriceIn` from `backend/app/schemas_money.py`, response `MoneyOut`), so 019 inherits every 018 AC3 row, including `"-0"` / `"-0.00"` → `0.0000` and leading zeros normalised (`"01299.995"` → `1299.9950`, spike 014). Equality for AC4 is a `Decimal` comparison of the quantised values in the service (never a string or float comparison; never `Entry.list_price == x` in SQL for the no-op decision: the SQL `=` also works, but `>`/`<` do not on SQLite, spike 014 Q6). `Money` returns `Decimal` on both SQLite and Postgres. The service passes a `Decimal` to the ORM.
 
 ## UI
 ```
@@ -115,6 +115,8 @@ Before A1 note `SELECT created_at, updated_at FROM price_book_entries WHERE id =
 | A16 | AC6 | `PATCH /api/price-books/1/prices/999` `{"list_price":"1.00"}` | 404 | `{"detail":"Price 999 not found in price book 1"}` |
 | A17 | AC6 | `PATCH /api/price-books/99/prices/5` `{"list_price":"1.00"}` | 404 | `{"detail":"Price book 99 not found"}` |
 | A18 | AC6 | `GET /api/price-books/1/prices` | 200 | `total` 11 (no price created) |
+| A19 | AC5, AC3 | `PATCH /api/price-books/1/prices/1` `{"list_price":"-0.00"}` | 200 | `list_price` `"0.0000"` (not `"-0.0000"`), `product.sku` `CAB-CAT6A-50`, `currency` `USD` |
+| A20 | AC3 | `PATCH /api/price-books/1/prices/1` `{"list_price":"NaN"}`; then `"١٢٣"` (Arabic-Indic digits) | 422, 422 | each `type` `value_error`, `loc` `["body","list_price"]`, "Enter a number, e.g. 1249.99" |
 
 ### Backend / SQL
 | # | AC | After step | Query | Expected |
@@ -130,6 +132,8 @@ Before A1 note `SELECT created_at, updated_at FROM price_book_entries WHERE id =
 | S9 | AC5 | U6, U7 | `SELECT id, list_price, is_active FROM price_book_entries WHERE id IN (8, 11) ORDER BY id;` | `8|149999.5000|1`, `11|1175.0000|0` |
 | S10 | AC11 | U9 | `SELECT list_price FROM price_book_entries WHERE id = 9;` | `1795.0000` (tab B) |
 | S11 | AC7, AC10, AC12 | U1, U8, U10 | `SELECT COUNT(*) FROM price_book_entries;` | `20` (opening panels writes nothing) |
+| S12 | AC5, AC3 | A19, A20 | `SELECT list_price, typeof(list_price) FROM price_book_entries WHERE id = 1;` (on Postgres: `pg_typeof`, `numeric`) | `0.0000|text` after A19, still `0.0000|text` after A20 (the 422s wrote nothing) |
+| S13 | AC5, AC8 | U12 | `SELECT list_price, typeof(list_price) FROM price_book_entries WHERE id = 1;` | `0.0000|text` (not `-0.0000`) |
 
 ### UI
 Run `uv run python -m app.seed --reset` first.
@@ -147,6 +151,7 @@ Run `uv run python -m app.seed --reset` first.
 | U9 | AC11 | Open `/price-books/1/prices/9/edit` (`SW-ERP-ENT`) in two tabs. Tab A: `1790`, Save. Tab B (not reloaded): `1795`, Save | Both show "Price for SW-ERP-ENT in USD updated"; after reloading `/price-books/1` the row reads `1,795.00 USD` |
 | U10 | AC12 | Open the panel, show errors (U4), run **axe DevTools** in dark and light (automated: `vitest-axe`) | 0 violations |
 | U11 | AC4 | Open the SRV-R740-01 USD row again (field `1299.9950`), type `1299.995`, Save | "Save" becomes enabled (the text differs); the save succeeds with the "updated" banner; `SELECT updated_at FROM price_book_entries WHERE id = 5;` shows the same value as right after U2 (no write) |
+| U12 | AC5, AC8 | Open the `CAB-CAT6A-50` `USD` row (`/price-books/1/prices/1/edit`), List price `-0.00`, Tab, Save | No error under List price; banner "Price for CAB-CAT6A-50 in USD updated"; the field shows `0.0000`; the row shows `0.00 USD` with no dotted underline |
 
 ## Definition of Done
 - [ ] Migration + API + UI implemented, matching the contract

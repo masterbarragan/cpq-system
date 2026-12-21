@@ -9,7 +9,7 @@ jira_epic: PLAY-91
 depends_on: [001, 002, 014, 015]
 ---
 
-> **Build order (Price books epic):** 014 (spike) → 015 → 016 → **017** → 018 → 019 → 020 → 021 → 022 → 023. First slice that stores and shows money: it needs spike 014's recommendation (column type, Pydantic money type, QA SQL idiom, formatting). If 014 recommends something other than what this spec assumes (TEXT storage on SQLite, `SELECT list_price` returns e.g. `3150.4950`, minor units from `GET /api/currencies`), the spike's "impact" section updates this file before Gate 1.
+> **Build order (Price books epic):** 014 (spike) → 015 → 016 → **017** → 018 → 019 → 020 → 021 → 022 → 023. First slice that stores and shows money: it applies spike 014's recommendation (`docs/spikes/014-exact-money.md`: column type, Pydantic money type, QA SQL idiom, formatting). The spike confirmed this spec's assumptions (TEXT storage on SQLite, `SELECT list_price` returns e.g. `3150.4950`, minor units from `GET /api/currencies`); its "Impact on dependent specs" and the human's decisions of 2026-12-17 are applied below.
 
 ## User story
 As a **pricing manager**, I want to open a price book and see each product's list price with its currency, displayed with the currency's decimals and the exact stored value on hover or keyboard focus, so that I can check what we charge before anything is priced or quoted.
@@ -26,7 +26,7 @@ As a **pricing manager**, I want to open a price book and see each product's lis
 - **AC9 (inactive product, inactive price):** Rows of an inactive product (`SRV-EDGE-02`, `UPS-3KVA-RM`) show the product name followed by the text "· inactive product" (muted, text not colour only). An inactive price (`SRV-R740-01 EUR`) shows the status badge "Inactive"; active prices show "Active".
 - **AC10 (empty book):** `/price-books/6` (Distributor) shows the H1 "Distributor", "0 prices" and the empty state "No prices yet" with the sentence "Prices you add to this price book will appear here." (no button in this slice; "+ Add price" arrives in 018).
 - **AC11 (not found):** `/price-books/99` and `/price-books/abc` show the error state "Price book not found" with a button "Back to price books" (→ `/price-books`). A failed load shows "Could not load prices" with "Retry" (`role="alert"`).
-- **AC12 (seed integrity):** After `seed --reset` (twice): 4 currencies, 20 prices with the ids, books, products, currencies, values and flags of the seed table, every value stored **exactly** (incl. `99999999999999.9999`), no orphan price (book, product, currency all exist), no duplicate `(price_book_id, product_id, currency)`.
+- **AC12 (seed integrity):** After `seed --reset` (twice): 4 currencies, 20 prices with the ids, books, products, currencies, values and flags of the seed table, every value stored **exactly** (incl. `99999999999999.9999`), no orphan price (book, product, currency all exist), no duplicate `(price_book_id, product_id, currency)`. The database rejects a negative `list_price` (CHECK `ck_price_book_entries_list_price_nonneg`).
 - **AC13 (accessibility):** axe reports 0 violations on `/price-books/1` and `/price-books/5` in the 4 theme/density combinations and on the empty `/price-books/6`; the price table is one Tab stop; every precision tooltip is reachable with the arrow keys and has a visible focus ring; precision triggers are at least 24 px high.
 
 ## Pricing examples
@@ -67,18 +67,21 @@ Migration `0006_price_book_entries` (next free revision at build time). Both tab
 | `price_book_id` | INTEGER NOT NULL FK → `price_books.id` | indexed |
 | `product_id` | INTEGER NOT NULL FK → `products.id` | |
 | `currency` | CHAR(3) NOT NULL FK → `currencies.code` | |
-| `list_price` | money type from spike 014 (`Numeric(18, 4)` on Postgres; exact TEXT on SQLite, assumed) | never rounded on write; `>= 0` (CHECK per spike 014 Q5, otherwise API-only) |
+| `list_price` | `Money` type (`backend/app/money.py`, spike 014): `NUMERIC(18, 4)` on Postgres, `VARCHAR(24)` canonical text (`ddd.dddd`) on SQLite | NOT NULL; `CHECK (list_price >= 0)` named `ck_price_book_entries_list_price_nonneg`, in the model (`__table_args__`) **and** the migration, plus API validation (018); never rounded on write; negative zero is written as `0.0000` |
 | `is_active` | BOOLEAN NOT NULL DEFAULT true | soft delete (slice 020) |
 | `created_at` / `updated_at` | DATETIME NOT NULL | UTC |
 | `deactivated_at` | DATETIME NULL | current state only |
 
 - Unique `ux_price_book_entries_book_product_currency` on `(price_book_id, product_id, currency)`, across active **and** inactive prices (a retired price is reactivated, not duplicated; see 018/020).
-- `test_money_type_guard` is updated per spike 014 so it accepts `list_price` and still rejects floats.
+- The money-type guard (`test_money_type_guard`) is replaced by the spike's `money_type_problems`: it unwraps `TypeDecorator`s and `with_variant` alternatives, rejects Float/REAL/DOUBLE, any `Numeric` other than (18, 4), and any `Numeric` that is not `Money`; plus unit tests of the guard itself on a synthetic `MetaData` (Float and `Numeric(10, 2)` caught).
+- **Migration is hand-edited** after autogenerate (which renders `money.Money(precision=18, scale=4)` without an import) to the frozen form `sa.Column("list_price", sa.Numeric(precision=18, scale=4).with_variant(sa.String(length=24), "sqlite"), nullable=False)` plus `sa.CheckConstraint("list_price >= 0", name="ck_price_book_entries_list_price_nonneg")`. It never imports `app.money`; a pytest fails if any migration file contains `app.money` or `money.Money(`.
+- **Postgres test update (spike 014 Q4):** `backend/tests/test_postgres.py::test_head_and_functional_index` asserts head `"0004"` and zero `numeric` columns today. This slice updates it: the head becomes this slice's revision, and the assertion becomes "only `price_book_entries.list_price` is `numeric` with `numeric_precision` 18 and `numeric_scale` 4; no `real` / `double precision` column". The same change applies to slice 010's QA step S7 (expected: 1 row `price_book_entries | list_price | numeric | 18 | 4`); the build updates that step's expected result.
+- SQL on `list_price` (spike 014 Q6): only `=` is safe on SQLite (text semantics); never filter with `>`/`<`, order or aggregate (`MAX`, `SUM`) `list_price` in SQL. This slice orders by SKU and currency only.
 - Entries reference the product **id**: after a SKU or name change (005) the price shows the new SKU/name.
 
 ### Seed additions (`backend/app/seed.py`)
 - Currencies: `EUR Euro 2`, `GBP Pound sterling 2`, `JPY Japanese yen 0`, `USD US dollar 2` (upserted, never deleted by `--reset`).
-- Prices (fixed ids; `--reset` deletes prices before price books; `--empty` loads none; Postgres `_fix_sequences` also covers `price_book_entries`). Inactive rows get `deactivated_at` = seed time.
+- Prices (fixed ids; `--reset` deletes prices before price books; `--empty` loads none; Postgres `_fix_sequences` also covers `price_book_entries`). Inactive rows get `deactivated_at` = seed time. Prices are inserted as `Decimal("…")`, never strings or floats (the `Money` type rejects anything else).
 
 | id | book | product (id, SKU) | currency | list_price | is_active |
 |---|---|---|---|---|---|
@@ -126,6 +129,7 @@ Distributor (book 6) has no prices.
   "total": 11
 }
 ```
+- `list_price` is serialised by spike 014's `MoneyOut` (`PlainSerializer`, always plain notation with 4 decimals, e.g. `Decimal(150000)` → `"150000.0000"`, never `"1E+3"` or `-0.0000`, never a JSON number).
 - Order: `products.sku` asc, then `currency` asc. No query parameters (no sorting by price; see Open questions).
 - Unknown book → `404 {"detail": "Price book 99 not found"}`; non-integer id → `422`.
 - `GET /api/price-books` and `GET /api/price-books/{id}` items gain `"price_count": 11` (additive).
@@ -146,7 +150,8 @@ Distributor (book 6) has no prices.
 ```
 - Route `/price-books/:id`; the list rows become actionable (RAC `onRowAction`, click or Enter). Back link "← Price books" (`data-testid="back-to-price-books"`, React Router `Link`). Header: H1 = book name, status badge, validity line (`data-testid="validity-line"`: "Valid <from> → <to or 'open-ended'> · <Current|Upcoming|Expired>"), count `price-count`.
 - Price table per style guide §4.3, fixed order (static "↑" on SKU, `aria-sort="ascending"`, no sorting): `aria-label="Prices"`, `data-testid="price-table"`, rows `price-row-<id>`, SKU row header (mono), PRODUCT (truncate with `title`), LIST PRICE (`Money`), CUR (mono 11px `textMuted`), STATUS badge. Column order per §4.3 (identifier, name, money, currency, status). LIST PRICE must show `100,000,000,000,000.00` without truncation at 1280 px: frontend-dev adds the needed width token (e.g. `size.colPriceWide`) to style guide §3.8.
-- **New shared components** (style guide §4.6, first built here): `Money` (props: API string + currency + minor units; formats, never parses to a number) and `PrecisionValue` (RAC `TooltipTrigger delay=0 closeDelay=0` + `Focusable`, `data-testid="precision-trigger"`, visually-hidden ", exact value 3,150.4950 EUR"). Minor units come from `GET /api/currencies` (one cached query). frontend-dev records the chosen formatting approach from spike 014 in style guide §4.6.
+- **New shared components** (style guide §4.6, first built here): `Money` (props: API string + currency + minor units; formats, never parses to a number) and `PrecisionValue` (RAC `TooltipTrigger delay=0 closeDelay=0` + `Focusable`, `data-testid="precision-trigger"`, visually-hidden ", exact value 3,150.4950 EUR"). Minor units come from `GET /api/currencies` (one cached query), never from `Intl` `resolvedOptions()`.
+- **Formatting (spike 014, decided):** `Money` and `PrecisionValue` call one string-only formatter module `frontend/src/lib/money.ts` (port of the spike's `fmt.mjs` to strict TS): `formatMoney(exact, n)` (half-up on the first dropped digit with carry, `en-US` grouping), `formatExact(exact)` (tooltip text, e.g. `3,150.4950`) and `hasHiddenPrecision(exact, n)` (the AC8 marker rule: any non-zero digit after the first `n` decimals). No `Number()`, `parseFloat` or `Intl` for money in app code. `Intl.NumberFormat` is used only as a **test oracle**: a Vitest test compares `formatMoney` with `Intl.NumberFormat("en-US", {minimumFractionDigits: n, maximumFractionDigits: n}).format(<string>)` in Node on the Pricing examples cases plus a generated table. Style guide §4.6 already records this.
 - Hint line `data-testid="precision-hint"` only when a marker is on the page.
 - States: loading skeleton ("Loading prices"), error "Could not load prices" + Retry, not found "Price book not found" + "Back to price books", empty "No prices yet".
 - List screen (015) gains PRICES (right-aligned mono count, `size.colCount`).
@@ -162,7 +167,7 @@ uv run uvicorn app.main:app --reload --port 8000
 # from frontend/
 npm run dev
 ```
-App: http://localhost:5173/price-books · API docs: http://localhost:8000/docs · DB: `sqlite3 backend/cpq.db`. The SQL rows assume spike 014's idiom: `SELECT list_price` returns the exact 4-decimal text.
+App: http://localhost:5173/price-books · API docs: http://localhost:8000/docs · DB: `sqlite3 backend/cpq.db`. The SQL rows use spike 014's QA SQL idiom: `SELECT list_price, typeof(list_price)` returns the exact 4-decimal text and `text` (e.g. `3150.4950|text`). **Do not use** `printf('%.4f', list_price)` (it goes through a float and prints `100000000000000.0000` for `99999999999999.9999`) or arithmetic such as `list_price + 0` / `SUM(list_price)` as a check. On Postgres (`psql`, setup as in slice 010) use `pg_typeof(list_price)` instead of `typeof(list_price)`: the same values with `numeric` in place of `text` (e.g. `3150.4950 | numeric`).
 
 ### API
 | # | AC | Request | Expected status | Expected response |
@@ -196,6 +201,9 @@ App: http://localhost:5173/price-books · API docs: http://localhost:8000/docs �
 | S10 | AC12 | Setup | `INSERT INTO price_book_entries (price_book_id, product_id, currency, list_price, is_active, created_at, updated_at) VALUES (1, 5, 'USD', '1.0000', 1, datetime('now'), datetime('now'));` then `SELECT COUNT(*) FROM price_book_entries;` | `UNIQUE constraint failed` error; count `20` |
 | S11 | AC12 | A13 | `uv run python -m app.seed --reset --empty`, then `SELECT (SELECT COUNT(*) FROM price_book_entries), (SELECT COUNT(*) FROM price_books), (SELECT COUNT(*) FROM currencies);` | `0|0|4`. Then re-run `uv run python -m app.seed --reset` |
 | S12 | AC6–AC8, AC10, AC11, AC13 | after the UI steps | `SELECT COUNT(*), MAX(updated_at) FROM price_book_entries;` | `20` and the same `MAX(updated_at)` as after Setup (the screens only read; display rounding never changes stored values: S3 still exact) |
+| S13 | AC12 | Setup | `INSERT INTO price_book_entries (price_book_id, product_id, currency, list_price, is_active, created_at, updated_at) VALUES (6, 1, 'USD', '-1.0000', 1, datetime('now'), datetime('now'));` then `SELECT COUNT(*) FROM price_book_entries;` | `CHECK constraint failed: ck_price_book_entries_list_price_nonneg` error; count `20` |
+| S14 | AC3, AC12 | Setup | `SELECT type FROM pragma_table_info('price_book_entries') WHERE name = 'list_price';` and `SELECT sql LIKE '%ck_price_book_entries_list_price_nonneg%CHECK (list_price >= 0)%' FROM sqlite_master WHERE type = 'table' AND name = 'price_book_entries';` and `SELECT COUNT(*) FROM price_book_entries WHERE typeof(list_price) <> 'text' OR list_price LIKE '-%';` | `VARCHAR(24)`, `1` and `0` |
+| S15 | AC3, AC12 | Setup, **Postgres run only** (psql, setup as in slice 010) | `SELECT table_name, column_name, data_type, numeric_precision, numeric_scale FROM information_schema.columns WHERE table_schema = 'public' AND data_type IN ('numeric','real','double precision') ORDER BY 1, 2;` then `SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'ck_price_book_entries_list_price_nonneg';` then `SELECT id, list_price, pg_typeof(list_price) FROM price_book_entries WHERE id IN (6, 15) ORDER BY id;` | 1 row `price_book_entries | list_price | numeric | 18 | 4`; `CHECK ((list_price >= (0)::numeric))`; `6 | 3150.4950 | numeric` and `15 | 99999999999999.9999 | numeric` |
 
 ### UI
 Run `uv run python -m app.seed --reset` first.
@@ -217,10 +225,13 @@ Run `uv run python -m app.seed --reset` first.
 | U13 | AC11 | Open `/price-books/1`, stop the API, reload | "Could not load prices" with "Retry"; start the API, "Retry" shows the 11 rows |
 | U14 | AC13 | Run the **axe DevTools** extension on `/price-books/1`, `/price-books/5` (4 theme/density combinations) and `/price-books/6` (automated: `vitest-axe`) | 0 violations |
 | U15 | AC7 | In Catalog, edit `STO-NAS-24T`'s name to `NAS Appliance 24 TB, 4-bay, v2` (slice 005), then open `/price-books/1` | The STO-NAS-24T price row shows the new name (prices reference the product, not a copy). Re-seed afterwards |
+| U16 | AC7 | Open DevTools › Network, reload `http://localhost:5173/price-books/1`, select the `currencies` request | One `GET /api/currencies` (200, `minor_units` JPY 0, others 2, as S2); the `SVC-INST-DAY` row shows `150,000` (0 decimals) and the USD/EUR/GBP rows 2 decimals, matching those `minor_units` |
 
 ## Definition of Done
 - [ ] Migration + API + UI implemented, matching the contract
 - [ ] pytest and Vitest (incl. `vitest-axe` a11y checks) all green. There is no Playwright here; E2E is standalone QA.
+- [ ] Spike 014 pieces in place: `backend/app/money.py` (`Money`, incl. a unit test that negative zero is written as `0.0000`), `MoneyOut`, the new money-type guard with its own unit tests, the hand-edited frozen migration with the CHECK, the "no migration imports `app.money`" test, and `frontend/src/lib/money.ts` with its Vitest `Intl` oracle test
+- [ ] `backend/tests/test_postgres.py::test_head_and_functional_index` updated (new head; exactly `price_book_entries.list_price` is `numeric(18, 4)`, no `real` / `double precision`) and green against Postgres; slice 010's QA step S7 expected result updated to match
 - [ ] code-reviewer: PASS
 - [ ] Human UAT approved
 
@@ -237,5 +248,5 @@ Proposed defaults in bold. Nothing is decided until Gate 1.
 2. **Zero prices allowed** (backlog note question 2; seed row 16 `0.0000 GBP` assumes yes). Default: **yes** (free items, e.g. bundled cables). If no, row 16 is dropped and 018 rejects `"0"`.
 3. **Sorting prices** (backlog note question 1): the table has a fixed order (SKU, then currency), so sorting across currencies doesn't arise yet. Default: **fixed order in this epic**; decide numeric-only vs currency-then-amount when a sort is requested.
 4. **The "QA display cases" book is also seeded on staging** (by `staging reseed`), so its unrealistic values (e.g. `99,999,999,999,999.9999 USD`) are visible there. Default: **yes**, it makes the display rules testable online too.
-5. **Minor units come from `GET /api/currencies`** (the DB, same source as the pricing engine's rounding), not from `Intl` `resolvedOptions()` as style guide §4.6 says today; frontend-dev updates §4.6. Default: **currencies API** (subject to spike 014 Q9).
+5. **Minor units come from `GET /api/currencies`** (the DB, same source as the pricing engine's rounding), not from `Intl` `resolvedOptions()`. **Decided (spike 014, 2026-12-17):** currencies API; formatting by the string-only formatter `frontend/src/lib/money.ts`, `Intl` only as a test oracle. Style guide §4.6 updated.
 6. **Inactive product marker** as the text "· inactive product" after the name (no new badge colour). Default: **yes**.

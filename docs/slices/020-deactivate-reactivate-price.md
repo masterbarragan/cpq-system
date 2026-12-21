@@ -33,7 +33,7 @@ As a **pricing manager**, I want to deactivate a price we no longer offer in a p
 No pricing step and no amount changes here: deactivating `1250.0000` USD keeps `list_price` `1250.0000` (displayed `1,250.00` USD) with the badge "Inactive". From 023 on, an inactive price is not returned by a price lookup.
 
 ## Data model changes
-None (columns from 017). Deactivate: `is_active = false`, `deactivated_at = now`, `updated_at = now`. Reactivate: `is_active = true`, `deactivated_at = NULL`, `updated_at = now`. `deactivated_at` is the current state only (no history; see 019 Open question 1).
+None (columns from 017). Deactivate: `is_active = false`, `deactivated_at = now`, `updated_at = now`. Reactivate: `is_active = true`, `deactivated_at = NULL`, `updated_at = now`. `deactivated_at` is the current state only (no history; see 019 Open question 1). `list_price` is not touched by deactivate/reactivate; the `Money` type (spike 014) guarantees the stored 4-decimal text is unchanged (A12 and S1 assert this). If QA runs the SQL rows on Postgres, `pg_typeof` replaces `typeof` wherever it is used.
 
 ## API contract
 

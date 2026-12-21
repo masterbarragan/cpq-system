@@ -10,7 +10,7 @@ Stack: **StyleX 0.19.x + React Aria Components (RAC) 1.22.x**. Look: dark first,
 3. **Dense back-office.** Compact is the default (32 px rows). Numbers are right-aligned, DM Mono, `tabular-nums`.
 4. **Accessible, WCAG 2.2 AA.** Keyboard everywhere, visible focus, 4.5:1 text, 3:1 non-text (incl. control borders), 24 px minimum target, axe 0 violations.
 5. **Tokens only.** No hex/rgb, no font-family, no one-off px for colour, space, radius or type outside `tokens.stylex.ts` / `themes.ts`. Structural sizes also become tokens (section 3.8).
-6. **Never compute money in the UI.** Format API strings with `Intl.NumberFormat` and the API currency. Full-precision values come from the API and are shown on hover and focus.
+6. **Never compute money in the UI.** Format API strings with the string-only formatter `frontend/src/lib/money.ts` (4.6) and the API currency. Full-precision values come from the API and are shown on hover and focus.
 
 ## 2. Setup
 
@@ -325,8 +325,8 @@ RAC `Button` wrapped as `<Button variant size>`; always pill (`radius.pill`), 1p
 ### 4.6 Money and precision display
 
 Rules (CLAUDE.md domain rule):
-- Show money with the currency's minor units: 2 decimals (USD/EUR/GBP...), **0 for JPY**. Use `new Intl.NumberFormat(locale, { style: 'decimal', minimumFractionDigits: n, maximumFractionDigits: n })` where `n` comes from `Intl.NumberFormat(..., { style: 'currency', currency }).resolvedOptions().maximumFractionDigits`. Pass the API string; the currency code is shown in its own column or after the value, never assumed.
-- No float math: do not `Number()` for arithmetic. Formatting a string is allowed; if digits could exceed double precision, format via string manipulation (or pass the string to `Intl.NumberFormat` as a string, supported by modern engines).
+- Show money with the currency's minor units: 2 decimals (USD/EUR/GBP...), **0 for JPY**. `n` is the currency's `minor_units` from `GET /api/currencies` (the same DB rows the pricing engine rounds with), never `Intl` `resolvedOptions()`. Format the API string with the string-only formatter `frontend/src/lib/money.ts` (`formatMoney(exact, n)`: half-up, `en-US` grouping; `formatExact(exact)` for the tooltip; `hasHiddenPrecision(exact, n)` for the marker). The currency code is shown in its own column or after the value, never assumed. (Spike 014, decided 2026-12-17.)
+- No float math and no `Intl` for money: no `Number()`, `parseFloat` or `Intl.NumberFormat` in app code. `Intl.NumberFormat` with a string input is used only as a test oracle in Vitest (Node).
 - Right-aligned, DM Mono, `tabular-nums`.
 - **Hidden-precision marker:** when the exact (full-precision) value differs from what is displayed, the value gets a dotted underline (`text-decoration: underline dotted; text-underline-offset: 3px`) and `cursor: help`. Values whose display equals the exact value carry no marker. Pages with markers show the hint "dotted underline = hover or focus for exact value".
 - **Tooltip on hover AND keyboard focus, never `title`-only:** use the shared `PrecisionValue` (RAC `TooltipTrigger delay=0 closeDelay=0` + `Focusable`). Tooltip text: `{exact} {currency} exact`, mono 11px, `tooltipBg`/`tooltipText`, `radius.badge`, offset 8. Closes on Escape. The same text is also in a visually-hidden span inside the trigger (`, exact value {exact} {currency}`) so screen readers do not wait for the tooltip.
@@ -447,6 +447,6 @@ Run for every new screen, in both themes and both densities; record results in t
 7. **Deviations from the artboard accepted at approval:** page grows with content (not a fixed frame); full-width row hover (not rounded); RAC `Select` popover (new design, not in the mockup); `Switch` instead of an `aria-pressed` button; dotted underline only where precision is hidden; 24 px minimum on value rows.
 8. **Modal scrim designed in slice 006 (4.13).** **Not designed yet:** loading and error states (4.10 / 4.11 are proposals), success/warning colour pairs, disabled-button contrast, narrow/mobile layout (spike verified 1280 px wide), pagination control, toast pattern, `ghost` button visuals.
 9. **Bundle:** about 140 kB gzip JS (mostly `react-aria-components`), CSS about 4 kB gzip, fonts about 100 kB. No size budget applies. Import RAC components by name so they tree-shake.
-10. **Spike prototype used pre-formatted strings** and local sort; the real app formats with `Intl.NumberFormat` from API values and sorts on the server.
+10. **Spike prototype used pre-formatted strings** and local sort; the real app formats API values with the string-only formatter `frontend/src/lib/money.ts` (minor units from `GET /api/currencies`; spike 014) and sorts on the server.
 11. **TanStack Table** is not needed for MVP; consider only for column visibility/resizing, grouping or virtualization.
 12. **Spike used Vite 8 / TypeScript 7** (works with StyleX unplugin); if `frontend/` pins different versions, re-verify the StyleX plugin order and the `virtual:stylex:runtime` wiring.

@@ -24,15 +24,16 @@ As a **pricing manager**, I want to add a product's list price in a given curren
   | missing, `null` or `""` | 422 "Price is required" |
   | JSON number `1249.99` | 422 "Price must be a string, e.g. \"1249.99\"" |
   | `"-5.00"` | 422 "Price cannot be negative" |
-  | `"1,249.99"`, `"abc"`, `"1e3"`, `".5"`, `"5."`, `"+5"`, `"  12.50 "` | 422 "Enter a number, e.g. 1249.99" |
-  | `"12.34567"` | 422 "At most 4 decimal places" |
+  | `"1,249.99"`, `"abc"`, `"1e3"`, `".5"`, `"5."`, `"+5"`, `"  12.50 "`, `"NaN"`, `"Infinity"`, `"١٢٣"` (non-ASCII digits; only `0`–`9` are digits) | 422 "Enter a number, e.g. 1249.99" |
+  | `"12.34567"`, `"1299.99500"` | 422 "At most 4 decimal places" |
   | `"100000000000000"` (15 digits before the point) | 422 "At most 14 digits before the decimal point" |
   | `"99999999999999.9999"` | 201, stored and returned `"99999999999999.9999"` |
   | `"0"` | 201, `"0.0000"` (zero allowed; see Open questions) |
+  | `"-0"`, `"-0.00"` | 201, `"0.0000"` (negative zero is accepted as zero, never stored as `-0.0000`) |
   | `"12.3456"` | 201, `"12.3456"` |
-  | `"007.50"` | 201, `"7.5000"` (leading zeros don't count as digits) |
+  | `"007.50"`, `"01299.995"`, `"00000000000000001"` | 201, `"7.5000"`, `"1299.9950"`, `"1.0000"` (leading zeros are accepted and dropped; they don't count toward the 14 digits) |
 
-  The value is never rounded or trimmed by the API; it is stored and returned with exactly 4 decimals.
+  The value is never rounded or trimmed by the API; it is stored and returned with exactly 4 decimals. "Price cannot be negative" applies to a negative value other than zero.
 - **AC4 (currency):** `currency` missing → `422` (field required); not one of the 4 seeded codes, exactly as written (`"XYZ"`, `"usd"`, `"US"`, `""`) → `422` "Unsupported currency" on `loc ["body","currency"]`. No conversion ever.
 - **AC5 (product):** `product_id` missing → `422` (field required); unknown (`999`) → `422` "Unknown product"; inactive (`4`, `SRV-EDGE-02`) → `422` "Product is inactive", both on `loc ["body","product_id"]`. Existing prices of inactive products stay as they are (017).
 - **AC6 (one price per product and currency per book):** In book 1, product 5 already has an active USD price: `{"product_id": 5, "currency": "USD", "list_price": "1.00"}` → `409` `"SRV-R740-01 already has a price in USD in this price book"`; it has an **inactive** EUR price (id 11): `{"product_id": 5, "currency": "EUR", …}` → `409` `"SRV-R740-01 already has an inactive price in EUR in this price book. Reactivate it instead."` Both in the `detail[]` shape on `loc ["body","product_id"]`, `type` `"duplicate"`. The same product and currency in **another** book is fine (book 6, product 5, USD → `201`).
@@ -56,6 +57,8 @@ No pricing step runs; these are stored values and their display (017 rules).
 | Zero | `"0"` USD | stored `0.0000`, no marker | `0.00` USD |
 | 4 decimals kept | `"12.3456"` USD | stored `12.3456`, marker, tooltip `12.3456 USD exact` | `12.35` USD |
 | Leading zeros | `"007.50"` EUR | stored `7.5000`, no marker | `7.50` EUR |
+| Negative zero | `"-0.00"` USD | stored `0.0000` (not `-0.0000`), no marker | `0.00` USD |
+| Leading zeros, 4 decimals | `"01299.995"` USD | stored `1299.9950`, marker, tooltip `1,299.9950 USD exact` | `1,300.00` USD |
 
 ## Data model changes
 None (tables from 017). `created_at` = `updated_at` = now (UTC). Uniqueness via `ux_price_book_entries_book_product_currency` (checked by the service first; a race is translated to the same `409`).
@@ -83,7 +86,10 @@ None (tables from 017). `created_at` = `updated_at` = now (UTC). Uniqueness via 
 | duplicate | 409 | `{"detail":[{"loc":["body","product_id"],"msg":"SRV-R740-01 already has a price in USD in this price book","type":"duplicate"}]}` |
 | unknown book | 404 | `{"detail":"Price book 99 not found"}` |
 
-- `extra="forbid"`. `list_price` uses spike 014's money type/validator (string only, the AC3 order and messages, quantised to 4 decimals without rounding because more than 4 decimals is rejected). The same validator is used by 019.
+- `extra="forbid"`. `list_price` uses spike 014's types from `backend/app/schemas_money.py`: `PriceIn` in the request (a `BeforeValidator` `parse_price`: string only, the AC3 order and messages, regex with `[0-9]` never `\d`, quantised to 4 decimals without rounding because more than 4 decimals is rejected, never `-0`) and `MoneyOut` in every response. Errors are raised as `PydanticCustomError("value_error", "<message>")`, so `type` is `"value_error"` and `msg` is the message exactly, with no "Value error, " prefix; the item keys are `type`, `loc`, `msg`, `input`. The same validator is used by 019.
+- A **missing** `list_price` key is answered by a `mode="before"` model validator on the request base that inserts `None`, so the answer is "Price is required" (otherwise Pydantic returns "Field required", type `missing`).
+- OpenAPI / Swagger: `WithJsonSchema` pins the request field to `{"type": "string", "pattern": "^[0-9]{1,14}(\\.[0-9]{1,4})?$", "examples": ["1249.99"]}` (without it Swagger offers a number); the response field is `{"type": "string"}`. `list_price` stays in `required`.
+- Services and tests pass `Decimal` to the ORM, never `str`/`float`; the service validates through the schema first (the `Money` type's own errors are developer errors, not user errors). The DB CHECK `ck_price_book_entries_list_price_nonneg` (017) is the last safety net behind the API's "Price cannot be negative".
 - Messages are part of the contract and shared by backend and UI.
 
 ## UI
@@ -99,7 +105,7 @@ None (tables from 017). `created_at` = `updated_at` = now (UTC). Uniqueness via 
 |                                                                       |         [Cancel] [Save]         |
 ```
 - "+ Add price" primary toolbar button (`data-testid="add-price"`) in the detail header and in the empty state. Panel `price-form`, H2 "Add price", route `/price-books/:id/prices/new`, shared `FormPanel`.
-- Product: RAC `Select` (`field-product`) from `GET /api/products?status=active` (slice 003), option label "SKU — Name". Currency: RAC `Select` (`field-currency`) from `GET /api/currencies`. List price: `field-list-price`, string state, client rules = AC3 (shared `priceRules.ts`), trims before validating and sending.
+- Product: RAC `Select` (`field-product`) from `GET /api/products?status=active` (slice 003), option label "SKU — Name". Currency: RAC `Select` (`field-currency`) from `GET /api/currencies`. List price: `field-list-price`, string state, client rules = AC3 (shared `priceRules.ts`: regex with `[0-9]`, never `\d`; `"-0"` / `"-0.00"` and leading zeros pass and are sent as typed, the API normalises them), trims before validating and sending. Table values are formatted by 017's `frontend/src/lib/money.ts`.
 - Banner texts: "Price for {SKU} in {currency} added". The list price is never echoed formatted in a banner.
 - On success: invalidate the book's prices, the book and the list (for `price_count`).
 
@@ -114,7 +120,7 @@ uv run uvicorn app.main:app --reload --port 8000
 # from frontend/
 npm run dev
 ```
-App: http://localhost:5173/price-books/1 · API docs: http://localhost:8000/docs · DB: `sqlite3 backend/cpq.db`. Run the API block in order (ids depend on it); re-seed with `--reset` before the UI block. Most input-rule calls use the empty book 6 (Distributor) with product 1 (`CAB-CAT6A-50`) and `USD`: `POST /api/price-books/6/prices {"product_id":1,"currency":"USD","list_price":<value>}`.
+App: http://localhost:5173/price-books/1 · API docs: http://localhost:8000/docs · DB: `sqlite3 backend/cpq.db`. Run the API block in order (ids depend on it); re-seed with `--reset` before the UI block. Most input-rule calls use the empty book 6 (Distributor) with product 1 (`CAB-CAT6A-50`) and `USD`: `POST /api/price-books/6/prices {"product_id":1,"currency":"USD","list_price":<value>}`. SQL uses spike 014's idiom: `SELECT list_price` (with `typeof(list_price)` where shown) returns the exact 4-decimal text; never `printf('%.4f', …)`. On Postgres use `pg_typeof` (`numeric`) instead of `typeof` (`text`).
 
 ### API
 | # | AC | Request | Expected status | Expected response |
@@ -149,6 +155,13 @@ App: http://localhost:5173/price-books/1 · API docs: http://localhost:8000/docs
 | A28 | AC8 | `POST /api/price-books/6/prices` `{"product_id":7,"currency":"USD","list_price":"1.00","is_active":false}` | 422 | `loc` `["body","is_active"]` (extra field) |
 | A29 | AC8 | `POST /api/price-books/6/prices` `{}` | 422 | 3 errors: `product_id`, `currency`, `list_price` |
 | A30 | AC8 | `POST /api/price-books/1/prices` `{"product_id":5,"currency":"USD","list_price":"abc"}` (duplicate **and** invalid) | 422 | only the `list_price` error (validation before the duplicate check) |
+| A31 | AC3 | `POST /api/price-books/6/prices` `{"product_id":7,"currency":"USD","list_price":"NaN"}`; then `"Infinity"`, `"١٢٣"` (Arabic-Indic digits) (3 calls) | 422 ×3 | each `detail[0]` = `{"type":"value_error","loc":["body","list_price"],"msg":"Enter a number, e.g. 1249.99",…}` (no "Value error, " prefix) |
+| A32 | AC3 | `POST /api/price-books/6/prices` `{"product_id":7,"currency":"USD","list_price":"1299.99500"}` | 422 | "At most 4 decimal places" |
+| A33 | AC3 | `POST /api/price-books/6/prices` `{"product_id":7,"currency":"USD","list_price":"-0"}` | 201 | `id` 29, `list_price` `"0.0000"` |
+| A34 | AC3 | `POST /api/price-books/6/prices` `{"product_id":8,"currency":"JPY","list_price":"-0.00"}` | 201 | `id` 30, `list_price` `"0.0000"` |
+| A35 | AC3 | `POST /api/price-books/6/prices` `{"product_id":9,"currency":"USD","list_price":"01299.995"}` | 201 | `id` 31, `list_price` `"1299.9950"` |
+| A36 | AC3 | `POST /api/price-books/6/prices` `{"product_id":1,"currency":"EUR","list_price":"00000000000000001"}` (17 characters, 1 significant digit) | 201 | `id` 32, `list_price` `"1.0000"` |
+| A37 | AC3 | Open http://localhost:8000/docs › `POST /api/price-books/{book_id}/prices` › Schema (or `GET /openapi.json`, request schema of the body) | 200 | `list_price`: `type` `string`, `pattern` `^[0-9]{1,14}(\.[0-9]{1,4})?$`, example `"1249.99"`; it is listed in `required`; "Try it out" pre-fills `"list_price": "1249.99"` (a string, not a number) |
 
 ### Backend / SQL
 | # | AC | After step | Query | Expected |
@@ -160,11 +173,15 @@ App: http://localhost:5173/price-books/1 · API docs: http://localhost:8000/docs
 | S5 | AC6, AC7 | A24–A27 | `SELECT id, price_book_id, product_id, currency, list_price FROM price_book_entries WHERE id BETWEEN 26 AND 28 ORDER BY id;` | `26|6|5|USD|1250.0000`, `27|4|7|USD|450.0000`, `28|2|9|USD|1790.0000` |
 | S6 | AC1–AC8 | all API steps | `SELECT price_book_id, product_id, currency, COUNT(*) FROM price_book_entries GROUP BY 1, 2, 3 HAVING COUNT(*) > 1;` and `SELECT COUNT(*) FROM price_book_entries e LEFT JOIN currencies c ON c.code = e.currency LEFT JOIN products p ON p.id = e.product_id LEFT JOIN price_books b ON b.id = e.price_book_id WHERE c.code IS NULL OR p.id IS NULL OR b.id IS NULL;` | no rows and `0` |
 | S7 | AC5 | all API steps | `SELECT COUNT(*) FROM price_book_entries e JOIN products p ON p.id = e.product_id WHERE p.is_active = 0 AND e.id > 20;` | `0` (no new price for an inactive product) |
-| S8 | AC1–AC8 | all API steps | `SELECT COUNT(*) FROM price_book_entries;` and `SELECT COUNT(*) FROM price_book_entries WHERE id > 20 AND (is_active = 0 OR deactivated_at IS NOT NULL);` | `28` and `0` |
+| S8 | AC1–AC8 | all API steps | `SELECT COUNT(*) FROM price_book_entries;` and `SELECT COUNT(*) FROM price_book_entries WHERE id > 20 AND (is_active = 0 OR deactivated_at IS NOT NULL);` | `32` (`28` after A30, plus A33–A36) and `0` |
 | S9 | AC12 | U8 | `SELECT id, product_id, currency, list_price, is_active FROM price_book_entries WHERE price_book_id = 1 AND currency = 'GBP' AND product_id = 5;` | `21|5|GBP|1050.5000|1` |
 | S10 | AC10, AC11 | U3–U7 | `SELECT COUNT(*) FROM price_book_entries;` | `20` (client-blocked and 409 submits wrote nothing) |
 | S11 | AC13 | U10 | `SELECT list_price FROM price_book_entries WHERE price_book_id = 6 AND product_id = 1 AND currency = 'USD';` | `0.0050` (display rounding did not change the stored value) |
 | S12 | AC9, AC14 | U1, U2, U13 | `SELECT COUNT(*) FROM price_book_entries;` | unchanged by opening the form and the selects |
+| S13 | AC3 | A33–A36 | `SELECT id, product_id, currency, list_price, typeof(list_price) FROM price_book_entries WHERE id BETWEEN 29 AND 32 ORDER BY id;` | `29|7|USD|0.0000|text`, `30|8|JPY|0.0000|text`, `31|9|USD|1299.9950|text`, `32|1|EUR|1.0000|text` |
+| S14 | AC3 | all API steps | `SELECT COUNT(*) FROM price_book_entries WHERE list_price LIKE '-%' OR (list_price LIKE '0_%' AND list_price NOT LIKE '0.%');` | `0` (no negative zero, no leading zeros stored) |
+| S15 | AC3 | A31, A32 | `SELECT COUNT(*) FROM price_book_entries WHERE price_book_id = 6 AND product_id = 7;` (run before A31 and after A32) | `0` both times (the 422s wrote nothing) |
+| S16 | AC10 | U15–U17 | `SELECT p.sku, e.currency, e.list_price, typeof(e.list_price) FROM price_book_entries e JOIN products p ON p.id = e.product_id WHERE e.price_book_id = 6 AND p.sku IN ('SUP-PRM-1Y', 'SW-ERP-ENT') AND e.currency IN ('USD', 'GBP') ORDER BY p.sku;` | `SUP-PRM-1Y|USD|0.0000|text`, `SW-ERP-ENT|GBP|1.0000|text`; and nothing was written by U16 |
 
 ### UI
 Run `uv run python -m app.seed --reset` first.
@@ -185,6 +202,9 @@ Run `uv run python -m app.seed --reset` first.
 | U12 | AC12 | DevTools › Network › "3G": add `SUP-PRM-1Y`, `EUR`, `450`, Save, try Escape while it saves | Exactly one `POST`; then the success banner. Turn throttling off |
 | U13 | AC14 | Open the panel, show errors (U3), run **axe DevTools** in dark and light (automated: `vitest-axe`) | 0 violations |
 | U14 | AC9 | Keyboard only: Tab to "+ Add price", Enter; in Product press Enter, arrow down to `NET-SW48-POE`, Enter | Selection works by keyboard; the selected option is shown in the trigger |
+| U15 | AC10, AC3 | On `/price-books/6`, "+ Add price": `SUP-PRM-1Y`, `USD — US dollar`, List price `-0.00`, Tab, Save | No error under List price; banner "Price for SUP-PRM-1Y in USD added"; DevTools: request body `"list_price":"-0.00"`, response `"list_price":"0.0000"`; new row `0.00 USD`, no dotted underline |
+| U16 | AC10 | In the Add price panel type List price `١٢٣` (paste it), Tab; then `NaN`, Tab; then `Infinity`, Tab; then `1299.99500`, Tab | "Enter a number, e.g. 1249.99" three times; then "At most 4 decimal places"; DevTools Network: no `POST` |
+| U17 | AC10, AC3 | `SW-ERP-ENT`, `GBP — Pound sterling`, List price `00000000000000001`, Save | No error; banner "Price for SW-ERP-ENT in GBP added"; new row `1.00 GBP`, no dotted underline |
 
 ## Definition of Done
 - [ ] Migration + API + UI implemented, matching the contract
@@ -207,3 +227,5 @@ Proposed defaults in bold. Nothing is decided until Gate 1.
 5. **Empty string → "Price is required"** (the backlog draft said "Enter a number" for `""`); the UI shows the same message for an empty field. Default: **"Price is required"**.
 6. **The API rejects surrounding spaces** in `list_price` (strict, like SKUs); the UI trims before sending. Default: **strict API, trimming UI**.
 7. **Product picker** as a plain `Select` (fine for the seeded 8 and up to a few hundred products). Alternative: a searchable RAC `ComboBox`. Default: **Select now**, ComboBox when the catalog grows.
+8. **Decided (spike 014, human 2026-12-17):** `"-0"` / `"-0.00"` are accepted as zero and stored `0.0000`; leading zeros are accepted and normalised (`"007.50"` → `7.5000`, `"01299.995"` → `1299.9950`, `"00000000000000001"` → `1.0000`); the non-negative rule is enforced by the API and by the CHECK `ck_price_book_entries_list_price_nonneg` in the model and the migration (017).
+9. **OpenAPI pattern vs accepted input** (raised while applying spike 014): the documented request pattern `^[0-9]{1,14}(\.[0-9]{1,4})?$` (spike Q7) is stricter than what the API accepts (`"-0"`, `"-0.00"`, more than 14 characters of leading zeros). It is documentation only: `WithJsonSchema` changes the schema, not the validation (`parse_price` decides). Default: **keep the spike's pattern** (it describes the canonical form) and let the AC3 table be the contract. Alternative: widen it to `^-?[0-9]+(\.[0-9]{1,4})?$`.
