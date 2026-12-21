@@ -43,6 +43,7 @@ export const t = stylex.create({
   wCat: { width: size.colCategory },
   wStatus: { width: size.colStatus },
   wCount: { width: size.colCount },
+  wDate: { width: size.colDate },
   thRight: { textAlign: 'right' },
   // Right-aligned counts: mono, tabular figures (style guide 4.3).
   cCount: { textAlign: 'right', fontFamily: font.mono, fontVariantNumeric: 'tabular-nums', fontSize: density.cellSize },
@@ -63,5 +64,6 @@ export const t = stylex.create({
   skelName: { width: '60%' },
   skelCat: { width: '70%' },
   skelStatus: { width: '60%' },
+  skelDate: { width: '80%' },
   skelCount: { width: '40%', marginInlineStart: 'auto' },
 });

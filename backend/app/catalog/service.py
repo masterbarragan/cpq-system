@@ -1,10 +1,11 @@
+from datetime import date
 from enum import StrEnum
 
 from sqlalchemy import ColumnElement, Select, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.catalog.models import Category, Product, ProductChange, utcnow
+from app.catalog.models import Category, PriceBook, Product, ProductChange, utcnow
 from app.catalog.schemas import CategoryCreate, CategoryUpdate, ProductCreate, ProductUpdate
 
 LIKE_ESCAPE = "\\"
@@ -424,3 +425,29 @@ def create_product(session: Session, data: ProductCreate) -> Product:
             raise DuplicateSkuError(data.sku) from exc
         raise
     return product
+
+
+class PriceBookNotFoundError(Exception):
+    def __init__(self, price_book_id: int) -> None:
+        super().__init__(price_book_id)
+        self.price_book_id = price_book_id
+
+
+def utc_today() -> date:
+    """The day price book validity is judged against: today in UTC."""
+    return utcnow().date()
+
+
+def list_price_books(session: Session) -> list[PriceBook]:
+    """Active and inactive books by lower(name) in binary order, then id."""
+    pg = session.get_bind().dialect.name == "postgresql"
+    key = func.lower(PriceBook.name)
+    stmt = select(PriceBook).order_by(key.collate("C") if pg else key, PriceBook.id)
+    return list(session.scalars(stmt))
+
+
+def get_price_book(session: Session, price_book_id: int) -> PriceBook:
+    book = session.get(PriceBook, price_book_id) if _in_int4(price_book_id) else None
+    if book is None:
+        raise PriceBookNotFoundError(price_book_id)
+    return book

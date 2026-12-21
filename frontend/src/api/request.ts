@@ -1,4 +1,4 @@
-/** Shared plumbing of the typed API client: error classes, FastAPI error parsing, JSON requests that change data. */
+/** Shared plumbing of the typed API client: error classes, FastAPI error parsing, JSON requests. */
 
 export class ApiError extends Error {
   readonly status: number | null;
@@ -59,6 +59,18 @@ async function failure(res: Response): Promise<SubmitError> {
     body = null;
   }
   return new SubmitError(`The API answered with status ${res.status}.`, res.status, parseIssues(body), parseDetail(body));
+}
+
+/** GET with a JSON answer. Network failures and non-2xx answers throw an ApiError. */
+export async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(url, { signal, headers: { Accept: 'application/json' } });
+  } catch {
+    throw new ApiError('The API is not reachable.', null);
+  }
+  if (!res.ok) throw new ApiError(`The API answered with status ${res.status}.`, res.status);
+  return (await res.json()) as T;
 }
 
 /** POST / PATCH with an optional JSON body. Network failures and non-2xx answers throw a SubmitError. */

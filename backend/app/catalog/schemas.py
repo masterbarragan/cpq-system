@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated
 
 from pydantic import (
@@ -22,6 +22,7 @@ from app.catalog.rules import (
     NAME_REQUIRED_MESSAGE,
     NAME_TOO_LONG_MESSAGE,
     SKU_MESSAGE,
+    Validity,
     has_invalid_name_chars,
     is_valid_sku,
 )
@@ -92,6 +93,26 @@ class CategoryOut(BaseModel):
 
 class CategoryList(BaseModel):
     items: list[CategoryOut]
+    total: int
+
+
+class PriceBookOut(BaseModel):
+    """A price book (slice 015). `validity` is computed from today's UTC date, both dates
+    inclusive, and does not depend on `is_active`."""
+
+    id: int
+    name: str
+    valid_from: date
+    valid_to: date | None
+    validity: Validity
+    is_active: bool
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
+    deactivated_at: UtcDatetime | None
+
+
+class PriceBookList(BaseModel):
+    items: list[PriceBookOut]
     total: int
 
 

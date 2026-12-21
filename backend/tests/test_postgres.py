@@ -1,5 +1,6 @@
 """Postgres variants. Run only when CPQ_TEST_POSTGRES_URL is set (see conftest)."""
 
+from datetime import date
 from typing import Any
 
 import pytest
@@ -12,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from alembic import command
 from app.catalog import models  # noqa: F401
-from app.catalog.models import Category, Product, utcnow
+from app.catalog.models import Category, PriceBook, Product, utcnow
 from app.db import Base, make_engine, normalise_url
 from app.main import create_app
 from app.seed import seed
@@ -48,7 +49,7 @@ def test_drift_without_ignore_list(migrated: str) -> None:
 
 
 def test_head_and_functional_index(migrated: str) -> None:
-    assert _scalar(migrated, "SELECT version_num FROM alembic_version") == "0004"
+    assert _scalar(migrated, "SELECT version_num FROM alembic_version") == "0005"
     assert _scalar(
         migrated,
         "SELECT indexdef FROM pg_indexes WHERE schemaname='public' "
@@ -88,7 +89,7 @@ def test_upgrade_downgrade_upgrade(pg_url: str, monkeypatch: pytest.MonkeyPatch)
     )
     assert tables == "alembic_version"
     command.upgrade(cfg, "head")
-    assert _scalar(pg_url, "SELECT COUNT(*) FROM pg_tables WHERE schemaname='public'") == 4
+    assert _scalar(pg_url, "SELECT COUNT(*) FROM pg_tables WHERE schemaname='public'") == 5
 
 
 def test_every_public_table_has_rls(migrated: str) -> None:
@@ -104,7 +105,13 @@ def test_every_public_table_has_rls(migrated: str) -> None:
             ).all()
     finally:
         engine.dispose()
-    assert [r[0] for r in rows] == ["alembic_version", "categories", "product_changes", "products"]
+    assert [r[0] for r in rows] == [
+        "alembic_version",
+        "categories",
+        "price_books",
+        "product_changes",
+        "products",
+    ]
     assert [r[0] for r in rows if not r[1]] == [], "tables without row level security"
 
 
@@ -120,6 +127,8 @@ def test_seed_twice_sequences_and_next_ids(migrated: str) -> None:
             cat_seq = s.execute(text("SELECT last_value, is_called FROM categories_id_seq")).one()
             assert tuple(prod_seq) == (10, True)
             assert tuple(cat_seq) == (7, True)
+            book_seq = s.execute(text("SELECT last_value, is_called FROM price_books_id_seq")).one()
+            assert tuple(book_seq) == (6, True)
             cat = Category(name="QA Temp", created_at=utcnow())
             s.add(cat)
             s.flush()
@@ -129,7 +138,38 @@ def test_seed_twice_sequences_and_next_ids(migrated: str) -> None:
             s.add(prod)
             s.flush()
             assert prod.id == 11
+            book = PriceBook(name="QA Temp", valid_from=date(2026, 1, 1))
+            s.add(book)
+            s.flush()
+            assert book.id == 7
             s.rollback()
+    finally:
+        engine.dispose()
+
+
+def test_price_books_index_check_and_order(migrated: str) -> None:
+    c = _pg_client(migrated)
+    body = c.get("/api/price-books").json()
+    assert [b["id"] for b in body["items"]] == [6, 2, 3, 4, 5, 1]
+    assert body["total"] == 6
+    assert _scalar(
+        migrated,
+        "SELECT indexdef FROM pg_indexes WHERE schemaname='public' "
+        "AND indexname='ux_price_books_name_ci'",
+    ) == (
+        "CREATE UNIQUE INDEX ux_price_books_name_ci ON public.price_books "
+        "USING btree (lower((name)::text))"
+    )
+    engine = make_engine(migrated)
+    try:
+        with Session(engine) as s:
+            s.add(PriceBook(name="STANDARD", valid_from=date(2026, 1, 1)))
+            with pytest.raises(IntegrityError, match="ux_price_books_name_ci"):
+                s.commit()
+            s.rollback()
+            s.add(PriceBook(name="Bad", valid_from=date(2026, 2, 1), valid_to=date(2026, 1, 31)))
+            with pytest.raises(IntegrityError, match="ck_price_books_validity"):
+                s.commit()
     finally:
         engine.dispose()
 

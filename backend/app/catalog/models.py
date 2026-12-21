@@ -1,8 +1,9 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -72,3 +73,28 @@ class ProductChange(Base):
     old_value: Mapped[str] = mapped_column(String(120), nullable=False)
     new_value: Mapped[str] = mapped_column(String(120), nullable=False)
     changed_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class PriceBook(Base):
+    """A named price list with validity dates (slice 015). `validity` is computed, never stored."""
+
+    __tablename__ = "price_books"
+    __table_args__ = (
+        CheckConstraint(
+            "valid_to IS NULL OR valid_to >= valid_from", name="ck_price_books_validity"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(60), nullable=False)
+    valid_from: Mapped[date] = mapped_column(Date, nullable=False)  # inclusive
+    valid_to: Mapped[date | None] = mapped_column(Date, nullable=True)  # inclusive; None = open
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
+    deactivated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+Index("ux_price_books_name_ci", func.lower(PriceBook.name), unique=True)

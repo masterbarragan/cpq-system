@@ -1,16 +1,17 @@
 """Seed catalog data. Usage: uv run python -m app.seed [--reset] [--empty]
 
 --reset deletes all catalog rows and reloads them (dev/QA only).
---empty loads categories but no products.
+--empty loads categories only: no products and no price books.
 Without --reset only missing rows are inserted (idempotent).
 """
 
 import argparse
+from datetime import date
 
 from sqlalchemy import delete, text
 from sqlalchemy.orm import Session
 
-from app.catalog.models import Category, Product, ProductChange, utcnow
+from app.catalog.models import Category, PriceBook, Product, ProductChange, utcnow
 from app.db import SessionLocal
 
 CATEGORIES: list[tuple[int, str]] = [
@@ -37,11 +38,22 @@ PRODUCTS: list[tuple[int, str, str, int, bool]] = [
     (10, "UPS-3KVA-RM", "UPS 3 kVA Rack-mount, Line-interactive", 7, False),
 ]
 
+# (id, name, valid_from, valid_to, is_active). Dates keep each validity stable until 2029-12-31.
+PRICE_BOOKS: list[tuple[int, str, date, date | None, bool]] = [
+    (1, "Standard", date(2026, 1, 1), None, True),
+    (2, "List 2025", date(2025, 1, 1), date(2025, 12, 31), True),
+    (3, "List 2030", date(2030, 1, 1), None, True),
+    (4, "Partner (retired)", date(2024, 1, 1), None, False),
+    (5, "QA display cases", date(2026, 1, 1), None, True),
+    (6, "Distributor", date(2026, 1, 1), None, True),
+]
+
 
 def seed(session: Session, *, reset: bool = False, empty: bool = False) -> None:
     now = utcnow()
     if reset:
         session.execute(delete(ProductChange))
+        session.execute(delete(PriceBook))
         session.execute(delete(Product))
         session.execute(delete(Category))
         session.flush()
@@ -66,6 +78,20 @@ def seed(session: Session, *, reset: bool = False, empty: bool = False) -> None:
                         deactivated_at=None if active else now,
                     )
                 )
+        for bid, name, valid_from, valid_to, active in PRICE_BOOKS:
+            if session.get(PriceBook, bid) is None:
+                session.add(
+                    PriceBook(
+                        id=bid,
+                        name=name,
+                        valid_from=valid_from,
+                        valid_to=valid_to,
+                        is_active=active,
+                        created_at=now,
+                        updated_at=now,
+                        deactivated_at=None if active else now,
+                    )
+                )
     if session.get_bind().dialect.name == "postgresql":
         _fix_sequences(session)
     session.commit()
@@ -73,7 +99,7 @@ def seed(session: Session, *, reset: bool = False, empty: bool = False) -> None:
 
 def _fix_sequences(session: Session) -> None:
     """Rows are inserted with fixed ids, so move each id sequence past MAX(id) (Postgres only)."""
-    for table in ("categories", "products"):
+    for table in ("categories", "products", "price_books"):
         seq = f"pg_get_serial_sequence('{table}', 'id')"
         session.execute(
             text(
@@ -85,9 +111,13 @@ def _fix_sequences(session: Session) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Seed the CPQ catalog.")
-    parser.add_argument("--reset", action="store_true", help="delete catalog rows first")
-    parser.add_argument("--empty", action="store_true", help="categories only, no products")
+    parser = argparse.ArgumentParser(description="Seed the CPQ catalog and price books.")
+    parser.add_argument(
+        "--reset", action="store_true", help="delete catalog and price book rows first"
+    )
+    parser.add_argument(
+        "--empty", action="store_true", help="categories only: no products, no price books"
+    )
     args = parser.parse_args()
     with SessionLocal() as session:
         seed(session, reset=args.reset, empty=args.empty)

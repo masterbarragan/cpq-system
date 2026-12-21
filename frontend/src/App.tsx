@@ -6,6 +6,7 @@ import { CatalogPage } from './features/catalog/CatalogPage';
 import { CatalogSection } from './features/catalog/CatalogSection';
 import { CategoriesPage } from './features/catalog/CategoriesPage';
 import { PlaceholderPage } from './features/placeholder/PlaceholderPage';
+import { PriceBooksPage } from './features/priceBooks/PriceBooksPage';
 import { PreferencesProvider } from './state/preferences';
 
 export function makeQueryClient(): QueryClient {
@@ -36,10 +37,7 @@ export function App({ client }: { client?: QueryClient }) {
                 <Route path=":id/edit" element={null} />
               </Route>
             </Route>
-            <Route
-              path="price-books"
-              element={<PlaceholderPage testId="price-books-page" title="Price books" sentence="Price books arrive in a later release." />}
-            />
+            <Route path="price-books" element={<PriceBooksPage />} />
             <Route
               path="pricing"
               element={<PlaceholderPage testId="pricing-page" title="Pricing" sentence="Price calculation arrives in a later release." />}

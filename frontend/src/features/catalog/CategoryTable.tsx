@@ -5,6 +5,7 @@ import type { Category } from '../../api/categories';
 import { StatusBadge } from '../../components/Badge';
 import { Button } from '../../components/Button';
 import { StateBlock } from '../../components/StateBlock';
+import { useStaticAscending } from '../../components/useStaticAscending';
 import { color, space } from '../../design/tokens.stylex';
 import { ui } from '../../design/ui';
 import { rowMarker, t } from './tableStyles';
@@ -27,15 +28,14 @@ interface Props {
  */
 export function CategoryTable({ categories, editingId, onOpen, onNewCategory }: Props) {
   const tableRef = useRef<HTMLTableElement>(null);
-  // RAC does not forward aria-* to rows and headers, so these are set on the elements directly: the edited row is
-  // exposed as current, and the fixed order is announced as ascending (the arrow itself is aria-hidden).
+  useStaticAscending(tableRef, 'category-col-name');
+  // RAC does not forward aria-* to rows, so the edited row is exposed as current on the element directly.
   useEffect(() => {
     const table = tableRef.current;
     if (!table) return;
     const apply = () => {
       table.querySelectorAll('[aria-current]').forEach((el) => el.removeAttribute('aria-current'));
       if (editingId !== null) table.querySelector(`[data-testid="category-row-${editingId}"]`)?.setAttribute('aria-current', 'true');
-      table.querySelector('[data-testid="category-col-name"]')?.setAttribute('aria-sort', 'ascending');
     };
     apply();
     // RAC builds its rows after this component renders, and rebuilds them when the data changes: re-apply then.

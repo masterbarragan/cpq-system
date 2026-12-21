@@ -6,8 +6,8 @@ const ROWS = [0, 1, 2, 3, 4, 5, 6, 7];
 
 export interface SkeletonColumn {
   label: string;
-  header?: 'wSku' | 'wCat' | 'wStatus' | 'wCount';
-  skeleton: 'skelSku' | 'skelName' | 'skelCat' | 'skelStatus' | 'skelCount';
+  header?: 'wSku' | 'wCat' | 'wStatus' | 'wCount' | 'wDate';
+  skeleton: 'skelSku' | 'skelName' | 'skelCat' | 'skelStatus' | 'skelCount' | 'skelDate';
   alignRight?: boolean;
 }
 

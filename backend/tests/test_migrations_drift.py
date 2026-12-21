@@ -13,7 +13,8 @@ from app.catalog import models  # noqa: F401  (registers tables)
 from app.db import Base
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
-IGNORED_INDEXES = {"ux_categories_name_ci"}  # functional index: not reflected by autogenerate
+# Functional indexes: not reflected by autogenerate on SQLite.
+IGNORED_INDEXES = {"ux_categories_name_ci", "ux_price_books_name_ci"}
 
 
 def _is_ignored(diff: object) -> bool:

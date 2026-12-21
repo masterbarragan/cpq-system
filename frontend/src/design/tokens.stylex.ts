@@ -118,4 +118,5 @@ export const size = stylex.defineVars({
   colCurrency: '64px',
   colStatus: '96px',
   colCount: '104px',
+  colDate: '112px',
 });

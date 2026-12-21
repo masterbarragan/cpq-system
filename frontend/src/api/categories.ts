@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ApiError, sendJson } from './request';
+import { ApiError, getJson, sendJson } from './request';
 
 /** `product_count` counts every product that uses the category, active or not. */
 export interface Category {
@@ -25,17 +25,6 @@ export const categoryListKey = (status: CategoryStatus) => [...categoriesKey, 'l
 export const categoryKey = (id: number) => [...categoriesKey, 'detail', id] as const;
 /** Products show the category name everywhere, so a category change refreshes their queries too. */
 const productsKey = ['products'] as const;
-
-async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
-  let res: Response;
-  try {
-    res = await fetch(url, { signal, headers: { Accept: 'application/json' } });
-  } catch {
-    throw new ApiError('The API is not reachable.', null);
-  }
-  if (!res.ok) throw new ApiError(`The API answered with status ${res.status}.`, res.status);
-  return (await res.json()) as T;
-}
 
 export function fetchCategories(status: CategoryStatus = 'all', signal?: AbortSignal): Promise<CategoryList> {
   return getJson<CategoryList>(status === 'all' ? '/api/categories' : `/api/categories?status=${status}`, signal);

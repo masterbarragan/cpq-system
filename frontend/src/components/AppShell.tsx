@@ -1,9 +1,11 @@
 import * as stylex from '@stylexjs/stylex';
 import { Fragment } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { usePriceBooks } from '../api/priceBooks';
 import { useProducts } from '../api/products';
 import { color, font, radius, size, space, type } from '../design/tokens.stylex';
 import { ui } from '../design/ui';
+import { priceBookCount } from '../features/priceBooks/priceBookCount';
 import { usePreferences } from '../state/preferences';
 import { Button } from './Button';
 
@@ -91,19 +93,23 @@ export function stepState(index: number, currentIndex: number): StepState {
   return 'later';
 }
 
-function catalogSubLabel(status: 'pending' | 'error' | 'success', total: number | undefined): string {
-  if (status === 'success' && total !== undefined) return `${total} ${total === 1 ? 'product' : 'products'}`;
+/** Live count under a step title; the same wording for every step while loading or after a failure. */
+function countSubLabel(status: 'pending' | 'error' | 'success', total: number | undefined, label: (n: number) => string): string {
+  if (status === 'success' && total !== undefined) return label(total);
   return status === 'error' ? 'Unavailable' : 'Loading…';
 }
+
+const productCount = (n: number) => `${n} ${n === 1 ? 'product' : 'products'}`;
 
 export function AppShell() {
   const { theme, density, toggleTheme, toggleDensity } = usePreferences();
   const { pathname } = useLocation();
   const products = useProducts();
+  const priceBooks = usePriceBooks();
   const currentIndex = STEPS.findIndex((st) => pathname === st.to || pathname.startsWith(`${st.to}/`));
   const sub: Record<StepDef['id'], string> = {
-    catalog: catalogSubLabel(products.status, products.data?.total),
-    'price-books': 'Not available yet',
+    catalog: countSubLabel(products.status, products.data?.total, productCount),
+    'price-books': countSubLabel(priceBooks.status, priceBooks.data?.total, priceBookCount),
     pricing: 'Not available yet',
   };
 

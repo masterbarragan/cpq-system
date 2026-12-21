@@ -1,9 +1,11 @@
+from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from sqlalchemy.orm import Session
 
 from app.catalog import service
+from app.catalog.models import PriceBook
 from app.catalog.rules import (
     INACTIVE_CATEGORY_MESSAGE,
     UNKNOWN_CATEGORY_MESSAGE,
@@ -11,6 +13,8 @@ from app.catalog.rules import (
     category_state_message,
     duplicate_category_message,
     duplicate_sku_message,
+    price_book_not_found_message,
+    price_book_validity,
     product_not_found_message,
     product_state_message,
 )
@@ -21,6 +25,8 @@ from app.catalog.schemas import (
     CategoryUpdate,
     ErrorResponse,
     MessageResponse,
+    PriceBookList,
+    PriceBookOut,
     ProductChangeList,
     ProductChangeOut,
     ProductCreate,
@@ -34,6 +40,8 @@ from app.db import get_session
 router = APIRouter(prefix="/products", tags=["products"])
 
 categories_router = APIRouter(prefix="/categories", tags=["categories"])
+
+price_books_router = APIRouter(prefix="/price-books", tags=["price books"])
 
 SessionDep = Annotated[Session, Depends(get_session)]
 
@@ -482,3 +490,72 @@ def deactivate_category(category_id: int, session: SessionDep) -> CategoryOut:
 )
 def reactivate_category(category_id: int, session: SessionDep) -> CategoryOut:
     return _set_active(session, category_id, True)
+
+
+def _price_book_out(book: PriceBook, today: date) -> PriceBookOut:
+    return PriceBookOut(
+        id=book.id,
+        name=book.name,
+        valid_from=book.valid_from,
+        valid_to=book.valid_to,
+        validity=price_book_validity(book.valid_from, book.valid_to, today),
+        is_active=book.is_active,
+        created_at=book.created_at,
+        updated_at=book.updated_at,
+        deactivated_at=book.deactivated_at,
+    )
+
+
+_EXAMPLE_PRICE_BOOK = {
+    "id": 2,
+    "name": "List 2025",
+    "valid_from": "2025-01-01",
+    "valid_to": "2025-12-31",
+    "validity": "expired",
+    "is_active": True,
+    "created_at": "2026-12-17T09:00:00Z",
+    "updated_at": "2026-12-17T09:00:00Z",
+    "deactivated_at": None,
+}
+
+
+@price_books_router.get(
+    "",
+    response_model=PriceBookList,
+    responses={
+        200: {
+            "content": {
+                "application/json": {"example": {"items": [_EXAMPLE_PRICE_BOOK], "total": 1}}
+            }
+        }
+    },
+)
+def list_price_books(session: SessionDep) -> PriceBookList:
+    """Every price book, active and inactive, by name ignoring case."""
+    today = service.utc_today()  # once, so all items are judged against the same day
+    items = [_price_book_out(b, today) for b in service.list_price_books(session)]
+    return PriceBookList(items=items, total=len(items))
+
+
+@price_books_router.get(
+    "/{id}",
+    response_model=PriceBookOut,
+    responses={
+        200: {"content": {"application/json": {"example": _EXAMPLE_PRICE_BOOK}}},
+        404: {
+            "model": MessageResponse,
+            "description": "No price book with this id.",
+            "content": {"application/json": {"example": {"detail": "Price book 99 not found"}}},
+        },
+    },
+)
+def get_price_book(
+    price_book_id: Annotated[int, Path(alias="id")], session: SessionDep
+) -> PriceBookOut:
+    try:
+        book = service.get_price_book(session, price_book_id)
+    except service.PriceBookNotFoundError:
+        raise HTTPException(
+            status_code=404, detail=price_book_not_found_message(price_book_id)
+        ) from None
+    return _price_book_out(book, service.utc_today())

@@ -99,11 +99,17 @@ def test_sku_unique_and_fk_enforced(session: Session) -> None:
     session.rollback()
 
 
-def test_migrations_reach_head_0004_on_sqlite(session: Session) -> None:
-    """Head is 0004 (product change log); the RLS revision is a no-op on SQLite."""
-    assert session.scalar(text("SELECT version_num FROM alembic_version")) == "0004"
+def test_migrations_reach_head_0005_on_sqlite(session: Session) -> None:
+    """Head is 0005 (price books); the RLS revision is a no-op on SQLite."""
+    assert session.scalar(text("SELECT version_num FROM alembic_version")) == "0005"
     tables = session.scalars(text("SELECT name FROM sqlite_master WHERE type='table'")).all()
-    assert sorted(tables) == ["alembic_version", "categories", "product_changes", "products"]
+    assert sorted(tables) == [
+        "alembic_version",
+        "categories",
+        "price_books",
+        "product_changes",
+        "products",
+    ]
 
 
 def test_seed_categories_active_and_updated_at_equals_created_at(session: Session) -> None:

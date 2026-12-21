@@ -46,7 +46,7 @@ def _sqlite(path: Path) -> sqlite3.Connection:
     return conn
 
 
-def _check_sqlite_integrity(path: Path) -> None:
+def _check_sqlite_integrity(path: Path, *, at_head: bool = True) -> None:
     conn = _sqlite(path)
     try:
         sql = conn.execute(
@@ -84,7 +84,8 @@ def _check_sqlite_integrity(path: Path) -> None:
         assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
         # no leftovers of the batch rebuild
         names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        assert names - {"product_changes"} == {"alembic_version", "categories", "products"}
+        later = {"price_books", "product_changes"} if at_head else set()
+        assert names == {"alembic_version", "categories", "products"} | later
     finally:
         conn.close()
 
@@ -129,7 +130,7 @@ def test_sqlite_upgrade_populated_0002_database(tmp_path: Path, monkeypatch) -> 
         assert info["updated_at"][3] == 1  # NOT NULL
         assert info["is_active"][3] == 1 and info["is_active"][4] == "1"  # NOT NULL DEFAULT true
         assert info["deactivated_at"][3] == 0
-        assert conn.execute("SELECT version_num FROM alembic_version").fetchall() == [("0004",)]
+        assert conn.execute("SELECT version_num FROM alembic_version").fetchall() == [("0005",)]
     finally:
         conn.close()
 
@@ -150,7 +151,7 @@ def test_sqlite_downgrade_then_upgrade_keeps_data_index_and_fk(tmp_path: Path, m
     conn.close()
 
     command.downgrade(cfg, "0002")
-    _check_sqlite_integrity(path)
+    _check_sqlite_integrity(path, at_head=False)
     assert _columns(path) == ["id", "name", "created_at"]
     conn = _sqlite(path)
     try:
@@ -280,7 +281,7 @@ def test_postgres_upgrade_downgrade_populated(pg_url: str, monkeypatch) -> None:
             )
             == "id:NO,name:NO,created_at:NO,is_active:NO,deactivated_at:YES,updated_at:NO"
         )
-        assert scalar("SELECT version_num FROM alembic_version") == "0004"
+        assert scalar("SELECT version_num FROM alembic_version") == "0005"
 
         command.downgrade(cfg, "0002")
         check_common(False)

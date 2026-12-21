@@ -7,6 +7,8 @@ and ``[A-Z0-9]`` is explicit, so non-ASCII letters and digits (``isdigit``, ``is
 
 import re
 import unicodedata
+from datetime import date
+from typing import Literal
 
 SKU_MIN_LENGTH = 3
 SKU_MAX_LENGTH = 20
@@ -67,3 +69,21 @@ def product_state_message(sku: str, state: str) -> str:
 
 def product_not_found_message(product_id: int) -> str:
     return f"Product {product_id} not found"
+
+
+# --- Price books (slice 015) ---
+
+Validity = Literal["current", "upcoming", "expired"]
+
+
+def price_book_validity(valid_from: date, valid_to: date | None, today: date) -> Validity:
+    """Where `today` falls against a book's dates, both inclusive; `valid_to` None is open-ended."""
+    if today < valid_from:
+        return "upcoming"
+    if valid_to is not None and today > valid_to:
+        return "expired"
+    return "current"
+
+
+def price_book_not_found_message(price_book_id: int) -> str:
+    return f"Price book {price_book_id} not found"

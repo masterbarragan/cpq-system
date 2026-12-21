@@ -69,18 +69,19 @@ describe('workflow stepper (AC4)', () => {
     expect(links[0]).toHaveAttribute('aria-current', 'step');
     expect(links[1]).not.toHaveAttribute('aria-current');
     expect(links[2]).not.toHaveAttribute('aria-current');
-    expect(screen.getByTestId('step-price-books')).toHaveTextContent('Not available yet');
+    // its own request: it can arrive after the products table
+    await waitFor(() => expect(screen.getByTestId('step-price-books-sub')).toHaveTextContent('6 price books'));
     expect(screen.getByTestId('step-pricing')).toHaveTextContent('Not available yet');
   });
 
-  it('navigates to the placeholder pages and moves aria-current', async () => {
+  it('navigates between the steps and moves aria-current', async () => {
     mockFetchOk();
     const user = userEvent.setup();
     renderApp('/catalog');
     await catalogLoaded();
     await user.click(screen.getByTestId('step-price-books'));
     expect(await screen.findByRole('heading', { level: 1, name: 'Price books' })).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Not available yet' })).toBeInTheDocument();
+    expect(await screen.findByRole('grid', { name: 'Price books' })).toBeInTheDocument();
     expect(screen.getByTestId('step-price-books')).toHaveAttribute('aria-current', 'step');
     expect(screen.getByTestId('step-catalog')).not.toHaveAttribute('aria-current');
     await user.click(screen.getByTestId('step-pricing'));

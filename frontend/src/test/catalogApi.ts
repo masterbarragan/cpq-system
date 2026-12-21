@@ -1,7 +1,7 @@
 import { vi } from 'vitest';
 import type { Category } from '../api/categories';
 import type { Product } from '../api/products';
-import { SEED, productList } from './helpers';
+import { SEED, priceBooksResponse, productList } from './helpers';
 
 /** The seeded categories as the product form lists them (id and name; API order). */
 export const CATEGORY_ITEMS = [
@@ -248,6 +248,7 @@ export function mockCatalogApi(options: Options = {}) {
 
   const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost');
+    if (url.pathname.startsWith('/api/price-books')) return priceBooksResponse();
     if (url.pathname.startsWith('/api/categories')) return categoryApi(url, init);
     if (/^\/api\/products\/[^/]+(\/(de|re)activate|\/changes)?$/.test(url.pathname)) return productApi(url, init);
     if (init?.method === 'POST') {

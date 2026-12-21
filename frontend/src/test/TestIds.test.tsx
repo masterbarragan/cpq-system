@@ -196,4 +196,14 @@ describe('data-testid contract (QA locators)', () => {
     await screen.findByTestId('error-banner-message');
     present(['error-banner']);
   });
+
+  it('price books page exposes containers, headers and rows keyed by id (slice 015)', async () => {
+    mockFetchOk();
+    renderApp('/price-books');
+    await screen.findByTestId('price-book-table');
+    present(['price-books-page', 'price-books-head', 'price-books-page-title', 'price-book-count']);
+    present(['price-book-col-name', 'price-book-col-name-arrow', 'price-book-col-valid-from', 'price-book-col-valid-to', 'price-book-col-validity', 'price-book-col-status']);
+    present(['price-book-row-6', 'price-book-cell-6-name', 'price-book-cell-6-valid-from', 'price-book-cell-6-valid-to', 'price-book-cell-6-validity', 'price-book-cell-6-status']);
+    expect(screen.getAllByTestId(/^price-book-row-/)).toHaveLength(6);
+  });
 });

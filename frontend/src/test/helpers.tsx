@@ -2,6 +2,7 @@ import { render } from '@testing-library/react';
 import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from 'react-router-dom';
 import { useEffect } from 'react';
 import { vi } from 'vitest';
+import type { PriceBook, PriceBookList } from '../api/priceBooks';
 import type { Product, ProductList } from '../api/products';
 import { App, makeQueryClient } from '../App';
 
@@ -34,8 +35,41 @@ export function productList(rows = SEED): ProductList {
   return { items, total: items.length };
 }
 
+/** The seeded price books (slice 015), in API order. */
+export const PRICE_BOOKS: readonly PriceBook[] = (
+  [
+    [6, 'Distributor', '2026-01-01', null, 'current', true],
+    [2, 'List 2025', '2025-01-01', '2025-12-31', 'expired', true],
+    [3, 'List 2030', '2030-01-01', null, 'upcoming', true],
+    [4, 'Partner (retired)', '2024-01-01', null, 'current', false],
+    [5, 'QA display cases', '2026-01-01', null, 'current', true],
+    [1, 'Standard', '2026-01-01', null, 'current', true],
+  ] as const
+).map(([id, name, valid_from, valid_to, validity, is_active]) => ({
+  id,
+  name,
+  valid_from,
+  valid_to,
+  validity,
+  is_active,
+  created_at: '2026-12-17T09:00:00Z',
+  updated_at: '2026-12-17T09:00:00Z',
+  deactivated_at: is_active ? null : '2026-12-17T09:00:00Z',
+}));
+
+export function priceBookList(items: readonly PriceBook[] = PRICE_BOOKS): PriceBookList {
+  return { items: [...items], total: items.length };
+}
+
+export const isPriceBooksUrl = (input: unknown) => String(input).startsWith('/api/price-books');
+export const priceBooksResponse = (body: PriceBookList = priceBookList()) =>
+  new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+
+/** Every product request answers `body`; the stepper's price-book request answers the seeded books. */
 export function mockFetchOk(body: ProductList = productList()) {
-  const fn = vi.fn(async () => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+  const fn = vi.fn(async (input?: RequestInfo | URL) =>
+    isPriceBooksUrl(input) ? priceBooksResponse() : new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+  );
   vi.stubGlobal('fetch', fn);
   return fn;
 }
@@ -95,6 +129,7 @@ export function renderApp(path = '/catalog') {
 /** Test double of the backend search/sort/filter contract (slice 003). Returns the mock so tests can inspect requested URLs. */
 export function mockProductsApi() {
   const fn = vi.fn(async (input: RequestInfo | URL) => {
+    if (isPriceBooksUrl(input)) return priceBooksResponse();
     const url = new URL(String(input), 'http://localhost');
     const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
     const sort = url.searchParams.get('sort') ?? 'sku';
@@ -115,7 +150,7 @@ export function mockProductsApi() {
   return fn;
 }
 
-/** Request URLs seen by a fetch mock, e.g. ['/api/products', '/api/products?q=lic']. */
+/** Catalog request URLs seen by a fetch mock, e.g. ['/api/products', '/api/products?q=lic'] (not the stepper's price books). */
 export function requestedUrls(fn: ReturnType<typeof vi.fn>): string[] {
-  return fn.mock.calls.map((c) => String(c[0]));
+  return fn.mock.calls.filter((c) => !isPriceBooksUrl(c[0])).map((c) => String(c[0]));
 }

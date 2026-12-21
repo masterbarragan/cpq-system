@@ -249,6 +249,7 @@ The spike left about 68 numeric literals. Add a `size` group to `tokens.stylex.t
 | `size.emptyTextMax` | 360px | empty-state text max width |
 | `size.colSku` / `colCategory` / `colPrice` / `colCurrency` / `colStatus` | 140 / 112 / 112 / 64 / 96px | catalog table column widths (per-table widths may add their own) |
 | `size.colCount` (slice 007) | 104px | right-aligned count column (Categories table, "Products") |
+| `size.colDate` (slice 015) | 112px | `YYYY-MM-DD` date columns (Price books table, "Valid from" / "Valid to") |
 
 ## 4. Patterns
 
@@ -269,7 +270,7 @@ General: all interactive pieces are RAC components wrapped with StyleX (`{...sty
 | later | text `textMuted`; ring 2px `border`; connector dashed `border` | link |
 
 - Number circles and connectors are `aria-hidden`; the link text carries the meaning.
-- Sub-label shows live counts (e.g. "10 products", "2 errors").
+- Sub-label shows live counts (e.g. "10 products", "6 price books", "2 errors"), singular for 1, on every route. While the count is loading it reads "Loading…", after a failed request "Unavailable". "Not available yet" is only for a step that has no screen.
 - Do: keep all three steps focusable links with the shared focus ring. Don't: use colour alone for state (number + weight + fill also differ); don't hard-code step count in tokens.
 
 ### 4.3 Data table
@@ -287,6 +288,7 @@ RAC `Table` / `TableHeader` / `Column` / `TableBody` / `Row` / `Cell`.
 - Empty state (`renderEmptyState`): dashed 48 px icon box (`border`, `radius.tile`, `accentText` glyph), title (h3, 800), one sentence in `textMuted`, a CTA. Two variants: "no data yet" (primary "+ New ...") and "no search results" (echo the query, "Clear search" secondary). `data-testid="empty-state"`.
 - Loading: skeleton rows (see 4.10). Error: see 4.11.
 - Variant: **fixed-order list with row action** (Categories, slice 007). No sorting: the order column keeps a static `↑` (`aria-hidden`) and `aria-sort="ascending"`. A row opens its edit panel on click or Enter (`onRowAction`; the grid stays one Tab stop). The row being edited is marked three ways, never by colour alone: `rowHover` tint on every cell, an inset `s3` accent bar on the first cell with a bold name, and `aria-current="true"` on the `<tr>`. Count columns: header and cell `textAlign: right`, mono, `tabular-nums`, width `size.colCount`.
+- Variant: **fixed-order list without row action** (Price books, slice 015; rows open a detail page from slice 017). Same static `↑` and `aria-sort="ascending"`; no `onRowAction`, no selection, no link, default cursor. The grid stays one Tab stop. Date columns: left-aligned, mono, `tabular-nums`, `density.cellSize`, width `size.colDate`; a missing end date reads "Open-ended" in `textMuted`, `font.sans`. A computed state without its own badge tokens (price-book validity) is plain text. An empty list with no way to create yet has no CTA.
 - Do: columns in this order: identifier, name, attributes, money, currency, status. Don't: centre numbers, use proportional figures, or let a table scroll the page horizontally at 1280 px.
 
 ### 4.4 Status badges
@@ -298,7 +300,7 @@ Pill, `type.caps` 700, padding `s2` x `s10`, line-height 1.4. Always **text + co
 | Active | `accentSoft` bg, `onAccentSoft` text, label "Active" |
 | Inactive | `badgeNeutralBg` bg, `badgeNeutralText` text, label "Inactive" |
 
-New statuses (e.g. expired price book) need new token pairs with a verified contrast ratio first.
+New statuses need new token pairs with a verified contrast ratio first. Price-book validity (Current / Upcoming / Expired) is therefore plain text, not a badge (slice 015).
 
 ### 4.5 Buttons
 
