@@ -81,6 +81,7 @@ def test_spec_api_steps_and_persistence(seeded: TestClient, session: Session) ->
         "created_at": stamp,
         "updated_at": stamp,
         "deactivated_at": None,
+        "price_count": 0,
     }
 
     a2 = seeded.get(URL).json()

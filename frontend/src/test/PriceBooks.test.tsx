@@ -29,14 +29,14 @@ const rows = () => screen.getAllByTestId(/^price-book-row-/);
 const sub = () => screen.getByTestId('step-price-books-sub');
 
 describe('price book list (AC4, AC5)', () => {
-  it('shows the H1, the count, the five columns and the 6 rows in API order', async () => {
+  it('shows the H1, the count, the six columns and the 6 rows in API order', async () => {
     mockFetchOk();
     renderApp('/price-books');
     expect(screen.getByRole('heading', { level: 1, name: 'Price books' })).toBeInTheDocument();
     const grid = await table();
     expect(screen.getByTestId('price-book-count')).toHaveTextContent('6 price books');
     const headers = within(grid).getAllByRole('columnheader');
-    expect(headers.map((h) => h.textContent?.replace('↑', ''))).toEqual(['Name', 'Valid from', 'Valid to', 'Validity', 'Status']);
+    expect(headers.map((h) => h.textContent?.replace('↑', ''))).toEqual(['Name', 'Valid from', 'Valid to', 'Validity', 'Status', 'Prices']);
     await waitFor(() => expect(headers[0]).toHaveAttribute('aria-sort', 'ascending'));
     expect(rows().map((r) => within(r).getByRole('rowheader').textContent)).toEqual([
       'Distributor',
@@ -53,9 +53,9 @@ describe('price book list (AC4, AC5)', () => {
     renderApp('/price-books');
     await table();
     const cells = (id: number) => within(screen.getByTestId(`price-book-row-${id}`)).getAllByRole('gridcell').map((c) => c.textContent);
-    expect(cells(6)).toEqual(['2026-01-01', 'Open-ended', 'Current', 'Active']);
-    expect(cells(2)).toEqual(['2025-01-01', '2025-12-31', 'Expired', 'Active']);
-    expect(cells(3)).toEqual(['2030-01-01', 'Open-ended', 'Upcoming', 'Active']);
+    expect(cells(6)).toEqual(['2026-01-01', 'Open-ended', 'Current', 'Active', '0']);
+    expect(cells(2)).toEqual(['2025-01-01', '2025-12-31', 'Expired', 'Active', '2']);
+    expect(cells(3)).toEqual(['2030-01-01', 'Open-ended', 'Upcoming', 'Active', '1']);
     expect(screen.getByTestId('price-book-cell-2-validity').childElementCount).toBe(0); // no badge
   });
 
@@ -74,18 +74,6 @@ describe('price book list (AC4, AC5)', () => {
     await table();
     const labels = rows().map((r) => within(r).getByTestId('status-badge').textContent);
     expect(labels).toEqual(['Active', 'Active', 'Active', 'Inactive', 'Active', 'Active']);
-  });
-
-  it('rows are not actionable: a click keeps the route, selects nothing and there is no link', async () => {
-    mockFetchOk();
-    const user = userEvent.setup();
-    renderApp('/price-books');
-    const grid = await table();
-    await user.click(screen.getByTestId('price-book-cell-1-name'));
-    expect(screen.getByTestId('step-price-books')).toHaveAttribute('aria-current', 'step');
-    expect(screen.getByTestId('price-book-row-1')).not.toHaveAttribute('aria-selected');
-    expect(within(grid).queryByRole('link')).toBeNull();
-    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
 

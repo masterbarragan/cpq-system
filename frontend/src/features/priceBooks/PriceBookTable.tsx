@@ -17,7 +17,13 @@ const s = stylex.create({
   openEnded: { color: color.textMuted },
 });
 
-const VALIDITY_LABEL: Record<PriceBookValidity, string> = { current: 'Current', upcoming: 'Upcoming', expired: 'Expired' };
+interface Props {
+  priceBooks: readonly PriceBook[];
+  onOpen: (id: number) => void;
+  onNewPriceBook: () => void;
+}
+
+export const VALIDITY_LABEL: Record<PriceBookValidity, string> = { current: 'Current', upcoming: 'Upcoming', expired: 'Expired' };
 
 export const PRICE_BOOK_SKELETON: readonly SkeletonColumn[] = [
   { label: 'Name', skeleton: 'skelName' },
@@ -25,17 +31,18 @@ export const PRICE_BOOK_SKELETON: readonly SkeletonColumn[] = [
   { label: 'Valid to', header: 'wDate', skeleton: 'skelDate' },
   { label: 'Validity', header: 'wStatus', skeleton: 'skelStatus' },
   { label: 'Status', header: 'wStatus', skeleton: 'skelStatus' },
+  { label: 'Prices', header: 'wCount', skeleton: 'skelCount', alignRight: true },
 ];
 
 /**
- * Price book table (style guide 4.3, fixed order by name): static "↑", no sorting. One Tab stop (grid); rows have no
- * action until the detail page exists (slice 017).
+ * Price book table (style guide 4.3, fixed order by name): static "↑", no sorting. One Tab stop (grid); a click or
+ * Enter on a row opens the book.
  */
-export function PriceBookTable({ priceBooks, onNewPriceBook }: { priceBooks: readonly PriceBook[]; onNewPriceBook: () => void }) {
+export function PriceBookTable({ priceBooks, onOpen, onNewPriceBook }: Props) {
   const tableRef = useRef<HTMLTableElement>(null);
   useStaticAscending(tableRef, 'price-book-col-name');
   return (
-    <Table aria-label="Price books" ref={tableRef} data-testid="price-book-table" {...stylex.props(t.table)}>
+    <Table aria-label="Price books" ref={tableRef} data-testid="price-book-table" onRowAction={(key) => onOpen(Number(key))} {...stylex.props(t.table)}>
       <TableHeader>
         <Column id="name" isRowHeader data-testid="price-book-col-name" {...stylex.props(t.th, ui.focusRingInset)}>
           Name
@@ -54,6 +61,9 @@ export function PriceBookTable({ priceBooks, onNewPriceBook }: { priceBooks: rea
         </Column>
         <Column id="status" data-testid="price-book-col-status" {...stylex.props(t.th, t.wStatus, ui.focusRingInset)}>
           Status
+        </Column>
+        <Column id="prices" data-testid="price-book-col-prices" {...stylex.props(t.th, t.thRight, t.wCount, ui.focusRingInset)}>
+          Prices
         </Column>
       </TableHeader>
       <TableBody
@@ -85,6 +95,9 @@ export function PriceBookTable({ priceBooks, onNewPriceBook }: { priceBooks: rea
             </Cell>
             <Cell data-testid={`price-book-cell-${b.id}-status`} {...stylex.props(t.td, ui.focusRingInset)}>
               <StatusBadge active={b.is_active} />
+            </Cell>
+            <Cell data-testid={`price-book-cell-${b.id}-prices`} {...stylex.props(t.td, t.cCount, ui.focusRingInset)}>
+              {b.price_count}
             </Cell>
           </Row>
         )}

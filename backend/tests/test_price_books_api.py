@@ -35,6 +35,7 @@ KEYS = {
     "created_at",
     "updated_at",
     "deactivated_at",
+    "price_count",
 }
 
 

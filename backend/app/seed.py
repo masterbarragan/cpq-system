@@ -1,17 +1,27 @@
 """Seed catalog data. Usage: uv run python -m app.seed [--reset] [--empty]
 
 --reset deletes all catalog rows and reloads them (dev/QA only).
---empty loads categories only: no products and no price books.
+--empty loads categories and currencies only: no products, price books or prices.
+Currencies are reference data: inserted or updated on every run, never deleted.
 Without --reset only missing rows are inserted (idempotent).
 """
 
 import argparse
 from datetime import date
+from decimal import Decimal
 
 from sqlalchemy import delete, text
 from sqlalchemy.orm import Session
 
-from app.catalog.models import Category, PriceBook, Product, ProductChange, utcnow
+from app.catalog.models import (
+    Category,
+    Currency,
+    PriceBook,
+    PriceBookEntry,
+    Product,
+    ProductChange,
+    utcnow,
+)
 from app.db import SessionLocal
 
 CATEGORIES: list[tuple[int, str]] = [
@@ -48,15 +58,55 @@ PRICE_BOOKS: list[tuple[int, str, date, date | None, bool]] = [
     (6, "Distributor", date(2026, 1, 1), None, True),
 ]
 
+# (code, name, minor_units)
+CURRENCIES: list[tuple[str, str, int]] = [
+    ("EUR", "Euro", 2),
+    ("GBP", "Pound sterling", 2),
+    ("JPY", "Japanese yen", 0),
+    ("USD", "US dollar", 2),
+]
+
+# (id, price_book_id, product_id, currency, list_price, is_active). Distributor (6) has none.
+PRICES: list[tuple[int, int, int, str, Decimal, bool]] = [
+    (1, 1, 1, "USD", Decimal("129.9000"), True),
+    (2, 1, 2, "GBP", Decimal("899.0000"), True),
+    (3, 1, 3, "USD", Decimal("2399.9900"), True),
+    (4, 1, 4, "EUR", Decimal("745.2500"), True),
+    (5, 1, 5, "USD", Decimal("1250.0000"), True),
+    (6, 1, 6, "EUR", Decimal("3150.4950"), True),
+    (7, 1, 7, "USD", Decimal("499.0000"), True),
+    (8, 1, 8, "JPY", Decimal("150000.0000"), True),
+    (9, 1, 9, "USD", Decimal("1890.0000"), True),
+    (10, 1, 10, "USD", Decimal("1249.9900"), True),
+    (11, 1, 5, "EUR", Decimal("1150.0000"), False),
+    (12, 5, 1, "USD", Decimal("0.0050"), True),
+    (13, 5, 2, "USD", Decimal("0.0049"), True),
+    (14, 5, 3, "JPY", Decimal("1234.5000"), True),
+    (15, 5, 5, "USD", Decimal("99999999999999.9999"), True),
+    (16, 5, 7, "GBP", Decimal("0.0000"), True),
+    (17, 2, 3, "USD", Decimal("2299.0000"), True),
+    (18, 2, 5, "USD", Decimal("1199.0000"), True),
+    (19, 3, 5, "USD", Decimal("1299.0000"), True),
+    (20, 4, 5, "USD", Decimal("999.0000"), True),
+]
+
 
 def seed(session: Session, *, reset: bool = False, empty: bool = False) -> None:
     now = utcnow()
     if reset:
+        session.execute(delete(PriceBookEntry))  # first: it refers to books and products
         session.execute(delete(ProductChange))
         session.execute(delete(PriceBook))
         session.execute(delete(Product))
         session.execute(delete(Category))
         session.flush()
+
+    for code, name, minor_units in CURRENCIES:
+        currency = session.get(Currency, code)
+        if currency is None:
+            session.add(Currency(code=code, name=name, minor_units=minor_units))
+        else:
+            currency.name, currency.minor_units = name, minor_units
 
     for cid, name in CATEGORIES:
         if session.get(Category, cid) is None:
@@ -92,6 +142,22 @@ def seed(session: Session, *, reset: bool = False, empty: bool = False) -> None:
                         deactivated_at=None if active else now,
                     )
                 )
+        session.flush()  # currencies, products and books must exist before their prices
+        for eid, bid, pid, code, list_price, active in PRICES:
+            if session.get(PriceBookEntry, eid) is None:
+                session.add(
+                    PriceBookEntry(
+                        id=eid,
+                        price_book_id=bid,
+                        product_id=pid,
+                        currency=code,
+                        list_price=list_price,
+                        is_active=active,
+                        created_at=now,
+                        updated_at=now,
+                        deactivated_at=None if active else now,
+                    )
+                )
     if session.get_bind().dialect.name == "postgresql":
         _fix_sequences(session)
     session.commit()
@@ -99,7 +165,7 @@ def seed(session: Session, *, reset: bool = False, empty: bool = False) -> None:
 
 def _fix_sequences(session: Session) -> None:
     """Rows are inserted with fixed ids, so move each id sequence past MAX(id) (Postgres only)."""
-    for table in ("categories", "products", "price_books"):
+    for table in ("categories", "products", "price_books", "price_book_entries"):
         seq = f"pg_get_serial_sequence('{table}', 'id')"
         session.execute(
             text(
@@ -111,12 +177,14 @@ def _fix_sequences(session: Session) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Seed the CPQ catalog and price books.")
+    parser = argparse.ArgumentParser(description="Seed the CPQ catalog, price books and prices.")
     parser.add_argument(
-        "--reset", action="store_true", help="delete catalog and price book rows first"
+        "--reset", action="store_true", help="delete catalog, price book and price rows first"
     )
     parser.add_argument(
-        "--empty", action="store_true", help="categories only: no products, no price books"
+        "--empty",
+        action="store_true",
+        help="categories and currencies only: no products, price books or prices",
     )
     args = parser.parse_args()
     with SessionLocal() as session:

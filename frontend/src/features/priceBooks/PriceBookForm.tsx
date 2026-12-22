@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { Form } from 'react-aria-components';
 import { useCreatePriceBook } from '../../api/priceBooks';
 import { SubmitError } from '../../api/request';
@@ -15,10 +15,12 @@ import {
   DATE_ORDER_MESSAGE,
   PRICE_BOOK_NAME_MAX,
   firstInvalidField,
+  hasUnsavedInput,
   mapPriceBookIssues,
   orderError,
   toPriceBookInput,
   validateFields,
+  type DraftState,
   type PriceBookField,
   type PriceBookFieldErrors,
   type PriceBookValues,
@@ -31,10 +33,12 @@ interface Props {
   onClose: () => void;
   /** Changes when "+ New price book" is pressed while the panel is already open: focus Name again. */
   focusSignal?: number;
+  /** Set while the panel is open, so the page can ask about unsaved input before a row click leaves it. */
+  draftRef?: MutableRefObject<(() => DraftState) | null>;
 }
 
 /** "New price book" side panel (slice 016), built on the shared form kit. */
-export function PriceBookForm({ onClose, focusSignal = 0 }: Props) {
+export function PriceBookForm({ onClose, focusSignal = 0, draftRef }: Props) {
   const create = useCreatePriceBook();
   const pending = create.isPending;
 
@@ -55,6 +59,16 @@ export function PriceBookForm({ onClose, focusSignal = 0 }: Props) {
   useEffect(() => {
     valuesRef.current = values;
   });
+
+  // Read by the page at click time. `inFlight` is set synchronously by submit().
+  useEffect(() => {
+    if (!draftRef) return;
+    const probe = (): DraftState => ({ dirty: hasUnsavedInput(valuesRef.current), saving: inFlight.current });
+    draftRef.current = probe;
+    return () => {
+      if (draftRef.current === probe) draftRef.current = null;
+    };
+  }, [draftRef]);
 
   // The date-order error is derived, not stored: it follows whichever of the two dates is corrected. It waits until
   // Valid to has been visited or Save pressed. An error of Valid to itself (format, server) comes first.
@@ -123,6 +137,7 @@ export function PriceBookForm({ onClose, focusSignal = 0 }: Props) {
     create.mutate(toPriceBookInput(values), {
       onSuccess: (book) => {
         blurs.clearHeld();
+        valuesRef.current = EMPTY; // a row click before the next render must not see the saved input
         setValues(EMPTY);
         setErrors({});
         setAttempted(false);

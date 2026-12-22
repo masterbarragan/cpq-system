@@ -3,7 +3,8 @@ id: 017
 type: story
 epic: Price books
 title: View the prices of a price book (currencies, Money and exact-value display)
-status: spec-approved
+status: committed
+approved_on: 2026-12-22
 jira: PLAY-95
 jira_epic: PLAY-91
 depends_on: [001, 002, 014, 015]
@@ -169,6 +170,8 @@ npm run dev
 ```
 App: http://localhost:5173/price-books · API docs: http://localhost:8000/docs · DB: `sqlite3 backend/cpq.db`. The SQL rows use spike 014's QA SQL idiom: `SELECT list_price, typeof(list_price)` returns the exact 4-decimal text and `text` (e.g. `3150.4950|text`). **Do not use** `printf('%.4f', list_price)` (it goes through a float and prints `100000000000000.0000` for `99999999999999.9999`) or arithmetic such as `list_price + 0` / `SUM(list_price)` as a check. On Postgres (`psql`, setup as in slice 010) use `pg_typeof(list_price)` instead of `typeof(list_price)`: the same values with `numeric` in place of `text` (e.g. `3150.4950 | numeric`).
 
+Without the `sqlite3` tool, run each query from `backend/` as `uv run python -m sqlite3 cpq.db "<query>"`, one statement at a time. The expected results below are written the way it prints them, as tuples (one row per line).
+
 ### API
 | # | AC | Request | Expected status | Expected response |
 |---|---|---|---|---|
@@ -186,24 +189,30 @@ App: http://localhost:5173/price-books · API docs: http://localhost:8000/docs �
 | A12 | AC2 | `GET /api/price-books/2/prices`, `/3/prices`, `/4/prices` | 200 ×3 | book 2: `NET-SW48-POE USD "2299.0000"`, `SRV-R740-01 USD "1199.0000"`; book 3: `SRV-R740-01 USD "1299.0000"`; book 4: `SRV-R740-01 USD "999.0000"` |
 | A13 | AC12 | `uv run python -m app.seed --reset` twice, then A2 and A6 | 200 | same as A2 and A6 (no duplicates, values still exact) |
 
+A row added during the build:
+
+| # | AC | Request | Expected status | Expected response |
+|---|---|---|---|---|
+| A14 | AC5 | `POST /api/price-books` with `{"name":"QA count","valid_from":"2027-01-01"}` | 201 | `price_count` 0. Re-seed with `--reset` afterwards |
+
 ### Backend / SQL
 | # | AC | After step | Query | Expected |
 |---|---|---|---|---|
 | S1 | AC12 | Setup | `SELECT version_num FROM alembic_version;` | 1 row: `0006` (or the revision this slice created) |
-| S2 | AC1 | Setup | `SELECT code, name, minor_units FROM currencies ORDER BY code;` | `EUR|Euro|2`, `GBP|Pound sterling|2`, `JPY|Japanese yen|0`, `USD|US dollar|2` |
-| S3 | AC3, AC12 | Setup | `SELECT id, currency, list_price, typeof(list_price) FROM price_book_entries WHERE id IN (6, 8, 12, 13, 14, 15, 16) ORDER BY id;` | `6|EUR|3150.4950|text`, `8|JPY|150000.0000|text`, `12|USD|0.0050|text`, `13|USD|0.0049|text`, `14|JPY|1234.5000|text`, `15|USD|99999999999999.9999|text`, `16|GBP|0.0000|text` (storage type per spike 014) |
-| S4 | AC2, AC12 | Setup | `SELECT e.id, b.name, p.sku, e.currency, e.list_price, e.is_active FROM price_book_entries e JOIN price_books b ON b.id = e.price_book_id JOIN products p ON p.id = e.product_id WHERE e.price_book_id = 1 ORDER BY p.sku, e.currency;` | 11 rows matching the seed table; row 5 `11|Standard|SRV-R740-01|EUR|1150.0000|0` |
-| S5 | AC5, AC12 | Setup | `SELECT b.name, COUNT(e.id) FROM price_books b LEFT JOIN price_book_entries e ON e.price_book_id = b.id GROUP BY b.id ORDER BY lower(b.name);` | `Distributor|0`, `List 2025|2`, `List 2030|1`, `Partner (retired)|1`, `QA display cases|5`, `Standard|11` (same as A10) |
+| S2 | AC1 | Setup | `SELECT code, name, minor_units FROM currencies ORDER BY code;` | `('EUR', 'Euro', 2)`, `('GBP', 'Pound sterling', 2)`, `('JPY', 'Japanese yen', 0)`, `('USD', 'US dollar', 2)` |
+| S3 | AC3, AC12 | Setup | `SELECT id, currency, list_price, typeof(list_price) FROM price_book_entries WHERE id IN (6, 8, 12, 13, 14, 15, 16) ORDER BY id;` | `(6, 'EUR', '3150.4950', 'text')`, `(8, 'JPY', '150000.0000', 'text')`, `(12, 'USD', '0.0050', 'text')`, `(13, 'USD', '0.0049', 'text')`, `(14, 'JPY', '1234.5000', 'text')`, `(15, 'USD', '99999999999999.9999', 'text')`, `(16, 'GBP', '0.0000', 'text')` (storage type per spike 014) |
+| S4 | AC2, AC12 | Setup | `SELECT e.id, b.name, p.sku, e.currency, e.list_price, e.is_active FROM price_book_entries e JOIN price_books b ON b.id = e.price_book_id JOIN products p ON p.id = e.product_id WHERE e.price_book_id = 1 ORDER BY p.sku, e.currency;` | 11 rows matching the seed table; row 5 `(11, 'Standard', 'SRV-R740-01', 'EUR', '1150.0000', 0)` |
+| S5 | AC5, AC12 | Setup | `SELECT b.name, COUNT(e.id) FROM price_books b LEFT JOIN price_book_entries e ON e.price_book_id = b.id GROUP BY b.id ORDER BY lower(b.name);` | `('Distributor', 0)`, `('List 2025', 2)`, `('List 2030', 1)`, `('Partner (retired)', 1)`, `('QA display cases', 5)`, `('Standard', 11)` (same as A10) |
 | S6 | AC12 | A13 | `SELECT COUNT(*) FROM price_book_entries;` and `SELECT price_book_id, product_id, currency, COUNT(*) FROM price_book_entries GROUP BY 1, 2, 3 HAVING COUNT(*) > 1;` | `20` and no rows |
 | S7 | AC12 | A13 | `SELECT COUNT(*) FROM price_book_entries e LEFT JOIN price_books b ON b.id = e.price_book_id LEFT JOIN products p ON p.id = e.product_id LEFT JOIN currencies c ON c.code = e.currency WHERE b.id IS NULL OR p.id IS NULL OR c.code IS NULL;` | `0` (no orphans) |
 | S8 | AC9, AC12 | Setup | `SELECT COUNT(*) FROM price_book_entries WHERE (is_active = 1 AND deactivated_at IS NOT NULL) OR (is_active = 0 AND deactivated_at IS NULL);` and `SELECT id FROM price_book_entries WHERE is_active = 0;` | `0` and `11` |
 | S9 | AC12 | Setup | `SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'price_book_entries' AND name = 'ux_price_book_entries_book_product_currency';` | 1 row |
 | S10 | AC12 | Setup | `INSERT INTO price_book_entries (price_book_id, product_id, currency, list_price, is_active, created_at, updated_at) VALUES (1, 5, 'USD', '1.0000', 1, datetime('now'), datetime('now'));` then `SELECT COUNT(*) FROM price_book_entries;` | `UNIQUE constraint failed` error; count `20` |
-| S11 | AC12 | A13 | `uv run python -m app.seed --reset --empty`, then `SELECT (SELECT COUNT(*) FROM price_book_entries), (SELECT COUNT(*) FROM price_books), (SELECT COUNT(*) FROM currencies);` | `0|0|4`. Then re-run `uv run python -m app.seed --reset` |
+| S11 | AC12 | A13 | `uv run python -m app.seed --reset --empty`, then `SELECT (SELECT COUNT(*) FROM price_book_entries), (SELECT COUNT(*) FROM price_books), (SELECT COUNT(*) FROM currencies);` | `(0, 0, 4)`. Then re-run `uv run python -m app.seed --reset` |
 | S12 | AC6–AC8, AC10, AC11, AC13 | after the UI steps | `SELECT COUNT(*), MAX(updated_at) FROM price_book_entries;` | `20` and the same `MAX(updated_at)` as after Setup (the screens only read; display rounding never changes stored values: S3 still exact) |
 | S13 | AC12 | Setup | `INSERT INTO price_book_entries (price_book_id, product_id, currency, list_price, is_active, created_at, updated_at) VALUES (6, 1, 'USD', '-1.0000', 1, datetime('now'), datetime('now'));` then `SELECT COUNT(*) FROM price_book_entries;` | `CHECK constraint failed: ck_price_book_entries_list_price_nonneg` error; count `20` |
 | S14 | AC3, AC12 | Setup | `SELECT type FROM pragma_table_info('price_book_entries') WHERE name = 'list_price';` and `SELECT sql LIKE '%ck_price_book_entries_list_price_nonneg%CHECK (list_price >= 0)%' FROM sqlite_master WHERE type = 'table' AND name = 'price_book_entries';` and `SELECT COUNT(*) FROM price_book_entries WHERE typeof(list_price) <> 'text' OR list_price LIKE '-%';` | `VARCHAR(24)`, `1` and `0` |
-| S15 | AC3, AC12 | Setup, **Postgres run only** (psql, setup as in slice 010) | `SELECT table_name, column_name, data_type, numeric_precision, numeric_scale FROM information_schema.columns WHERE table_schema = 'public' AND data_type IN ('numeric','real','double precision') ORDER BY 1, 2;` then `SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'ck_price_book_entries_list_price_nonneg';` then `SELECT id, list_price, pg_typeof(list_price) FROM price_book_entries WHERE id IN (6, 15) ORDER BY id;` | 1 row `price_book_entries | list_price | numeric | 18 | 4`; `CHECK ((list_price >= (0)::numeric))`; `6 | 3150.4950 | numeric` and `15 | 99999999999999.9999 | numeric` |
+| S15 | AC3, AC12 | Setup, **Postgres run only** (psql, setup as in slice 010) | `SELECT table_name, column_name, data_type, numeric_precision, numeric_scale FROM information_schema.columns WHERE table_schema = 'public' AND data_type IN ('numeric','real','double precision') ORDER BY 1, 2;` then `SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'ck_price_book_entries_list_price_nonneg';` then `SELECT id, list_price, pg_typeof(list_price) FROM price_book_entries WHERE id IN (6, 15) ORDER BY id;` | 1 row: `price_book_entries`, `list_price`, `numeric`, 18, 4; then `CHECK ((list_price >= (0)::numeric))`; then 6, `3150.4950`, `numeric` and 15, `99999999999999.9999`, `numeric` |
 
 ### UI
 Run `uv run python -m app.seed --reset` first.
@@ -225,7 +234,17 @@ Run `uv run python -m app.seed --reset` first.
 | U13 | AC11 | Open `/price-books/1`, stop the API, reload | "Could not load prices" with "Retry"; start the API, "Retry" shows the 11 rows |
 | U14 | AC13 | Run the **axe DevTools** extension on `/price-books/1`, `/price-books/5` (4 theme/density combinations) and `/price-books/6` (automated: `vitest-axe`) | 0 violations |
 | U15 | AC7 | In Catalog, edit `STO-NAS-24T`'s name to `NAS Appliance 24 TB, 4-bay, v2` (slice 005), then open `/price-books/1` | The STO-NAS-24T price row shows the new name (prices reference the product, not a copy). Re-seed afterwards |
-| U16 | AC7 | Open DevTools › Network, reload `http://localhost:5173/price-books/1`, select the `currencies` request | One `GET /api/currencies` (200, `minor_units` JPY 0, others 2, as S2); the `SVC-INST-DAY` row shows `150,000` (0 decimals) and the USD/EUR/GBP rows 2 decimals, matching those `minor_units` |
+| U16 | AC7 | Open DevTools › Network, reload `http://localhost:5173/price-books/1`, select the `currencies` request | One `GET /api/currencies` (200, `minor_units` JPY 0, others 2, as S2); the `SVC-INST-DAY` row shows `150,000` (0 decimals) and the USD/EUR/GBP rows 2 decimals, matching those `minor_units`. On the dev server each request also shows once as "(canceled)" (React StrictMode): ignore those |
+
+Rows added during the build:
+
+| # | AC | Steps | Expected on screen |
+|---|---|---|---|
+| U17 | AC6 | On `/price-books`, Tab into the table, arrow down to "List 2025", press Enter, then press Tab | Focus is on the title "List 2025" when the page opens (visible focus ring), so Tab goes straight into the price table |
+| U18 | AC6 | On `/price-books`, click "+ New price book", type `QA draft` in Name, click the row "Standard". Click "Keep editing", click the row again, click "Discard" | Dialog "Discard the new price book?" with the focus on "Keep editing". "Keep editing" keeps `QA draft` and the panel; "Discard" opens `/price-books/1`. With an empty form, a row click opens the book at once |
+| U19 | AC11 | Open `/price-books/1.5`, `/price-books/-1` and `/price-books/0` with DevTools › Network open | "Price book not found" each time; no request to `/api/price-books/…` for that id |
+
+For automated tests: the tooltip library ignores a hover when it is the first mouse event on the page. Move the mouse somewhere else first, then hover the value.
 
 ## Definition of Done
 - [ ] Migration + API + UI implemented, matching the contract

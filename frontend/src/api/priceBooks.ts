@@ -16,6 +16,8 @@ export interface PriceBook {
   created_at: string;
   updated_at: string;
   deactivated_at: string | null;
+  /** All prices of the book, active and inactive. */
+  price_count: number;
 }
 
 export interface PriceBookList {
@@ -40,6 +42,44 @@ export function fetchPriceBooks(signal?: AbortSignal): Promise<PriceBookList> {
 /** Every price book, active or not, in the API's order. Shared by the Price books page and the stepper. */
 export function usePriceBooks() {
   return useQuery({ queryKey: priceBookListKey, queryFn: ({ signal }) => fetchPriceBooks(signal) });
+}
+
+export interface Price {
+  id: number;
+  price_book_id: number;
+  product: { id: number; sku: string; name: string; is_active: boolean };
+  currency: string;
+  /** Exact decimal text with 4 decimals; never converted to a number. */
+  list_price: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+  deactivated_at: string | null;
+}
+
+export interface PriceList {
+  items: Price[];
+  total: number;
+}
+
+/** One book, for its detail page. `id: null` (not an id) sends nothing. */
+export function usePriceBook(id: number | null) {
+  return useQuery({
+    queryKey: [...priceBooksKey, 'detail', id],
+    queryFn: ({ signal }) => getJson<PriceBook>(`/api/price-books/${id}`, signal),
+    enabled: id !== null,
+    refetchOnMount: 'always',
+  });
+}
+
+/** The book's prices in the API's order. Re-read on every visit: product names and SKUs can change meanwhile. */
+export function usePrices(id: number | null) {
+  return useQuery({
+    queryKey: [...priceBooksKey, 'prices', id],
+    queryFn: ({ signal }) => getJson<PriceList>(`/api/price-books/${id}/prices`, signal),
+    enabled: id !== null,
+    refetchOnMount: 'always',
+  });
 }
 
 /** Creates a book; the list (shared with the stepper) is read again, whatever the outcome. */

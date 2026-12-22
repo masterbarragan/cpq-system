@@ -24,11 +24,15 @@ from app.catalog.schemas import (
     CategoryList,
     CategoryOut,
     CategoryUpdate,
+    CurrencyList,
+    CurrencyOut,
     ErrorResponse,
     MessageResponse,
     PriceBookCreate,
     PriceBookList,
     PriceBookOut,
+    PriceList,
+    PriceOut,
     ProductChangeList,
     ProductChangeOut,
     ProductCreate,
@@ -44,6 +48,8 @@ router = APIRouter(prefix="/products", tags=["products"])
 categories_router = APIRouter(prefix="/categories", tags=["categories"])
 
 price_books_router = APIRouter(prefix="/price-books", tags=["price books"])
+
+currencies_router = APIRouter(prefix="/currencies", tags=["currencies"])
 
 SessionDep = Annotated[Session, Depends(get_session)]
 
@@ -494,7 +500,7 @@ def reactivate_category(category_id: int, session: SessionDep) -> CategoryOut:
     return _set_active(session, category_id, True)
 
 
-def _price_book_out(book: PriceBook, today: date) -> PriceBookOut:
+def _price_book_out(book: PriceBook, price_count: int, today: date) -> PriceBookOut:
     return PriceBookOut(
         id=book.id,
         name=book.name,
@@ -505,6 +511,7 @@ def _price_book_out(book: PriceBook, today: date) -> PriceBookOut:
         created_at=book.created_at,
         updated_at=book.updated_at,
         deactivated_at=book.deactivated_at,
+        price_count=price_count,
     )
 
 
@@ -518,6 +525,7 @@ _EXAMPLE_PRICE_BOOK = {
     "created_at": "2026-12-17T09:00:00Z",
     "updated_at": "2026-12-17T09:00:00Z",
     "deactivated_at": None,
+    "price_count": 2,
 }
 
 
@@ -535,8 +543,19 @@ _EXAMPLE_PRICE_BOOK = {
 def list_price_books(session: SessionDep) -> PriceBookList:
     """Every price book, active and inactive, by name ignoring case."""
     today = service.utc_today()  # once, so all items are judged against the same day
-    items = [_price_book_out(b, today) for b in service.list_price_books(session)]
+    items = [_price_book_out(b, n, today) for b, n in service.list_price_books(session)]
     return PriceBookList(items=items, total=len(items))
+
+
+_PRICE_BOOK_NOT_FOUND = {
+    "model": MessageResponse,
+    "description": "No price book with this id.",
+    "content": {"application/json": {"example": {"detail": "Price book 99 not found"}}},
+}
+
+
+def _price_book_not_found(price_book_id: int) -> HTTPException:
+    return HTTPException(status_code=404, detail=price_book_not_found_message(price_book_id))
 
 
 @price_books_router.get(
@@ -544,23 +563,77 @@ def list_price_books(session: SessionDep) -> PriceBookList:
     response_model=PriceBookOut,
     responses={
         200: {"content": {"application/json": {"example": _EXAMPLE_PRICE_BOOK}}},
-        404: {
-            "model": MessageResponse,
-            "description": "No price book with this id.",
-            "content": {"application/json": {"example": {"detail": "Price book 99 not found"}}},
-        },
+        404: _PRICE_BOOK_NOT_FOUND,
     },
 )
 def get_price_book(
     price_book_id: Annotated[int, Path(alias="id")], session: SessionDep
 ) -> PriceBookOut:
     try:
-        book = service.get_price_book(session, price_book_id)
+        book, price_count = service.get_price_book(session, price_book_id)
     except service.PriceBookNotFoundError:
-        raise HTTPException(
-            status_code=404, detail=price_book_not_found_message(price_book_id)
-        ) from None
-    return _price_book_out(book, service.utc_today())
+        raise _price_book_not_found(price_book_id) from None
+    return _price_book_out(book, price_count, service.utc_today())
+
+
+_EXAMPLE_PRICE = {
+    "id": 6,
+    "price_book_id": 1,
+    "product": {
+        "id": 6,
+        "sku": "STO-NAS-24T",
+        "name": "NAS Appliance 24 TB, 4-bay",
+        "is_active": True,
+    },
+    "currency": "EUR",
+    "list_price": "3150.4950",
+    "is_active": True,
+    "created_at": "2026-12-17T09:00:00Z",
+    "updated_at": "2026-12-17T09:00:00Z",
+    "deactivated_at": None,
+}
+
+
+@price_books_router.get(
+    "/{id}/prices",
+    response_model=PriceList,
+    responses={
+        200: {
+            "content": {"application/json": {"example": {"items": [_EXAMPLE_PRICE], "total": 1}}}
+        },
+        404: _PRICE_BOOK_NOT_FOUND,
+    },
+)
+def list_prices(price_book_id: Annotated[int, Path(alias="id")], session: SessionDep) -> PriceList:
+    """Every price of the book, active and inactive, by product SKU, then currency."""
+    try:
+        prices = service.list_prices(session, price_book_id)
+    except service.PriceBookNotFoundError:
+        raise _price_book_not_found(price_book_id) from None
+    items = [PriceOut.model_validate(p) for p in prices]
+    return PriceList(items=items, total=len(items))
+
+
+@currencies_router.get(
+    "",
+    response_model=CurrencyList,
+    responses={
+        200: {
+            "content": {
+                "application/json": {
+                    "example": {
+                        "items": [{"code": "EUR", "name": "Euro", "minor_units": 2}],
+                        "total": 1,
+                    }
+                }
+            }
+        }
+    },
+)
+def list_currencies(session: SessionDep) -> CurrencyList:
+    """The supported currencies, by code."""
+    items = [CurrencyOut.model_validate(c) for c in service.list_currencies(session)]
+    return CurrencyList(items=items, total=len(items))
 
 
 _EXAMPLE_NEW_PRICE_BOOK = {
@@ -573,6 +646,7 @@ _EXAMPLE_NEW_PRICE_BOOK = {
     "created_at": "2026-12-17T10:00:00Z",
     "updated_at": "2026-12-17T10:00:00Z",
     "deactivated_at": None,
+    "price_count": 0,
 }
 
 
@@ -645,4 +719,4 @@ def create_price_book(
             ],
         ) from None
     response.headers["Location"] = f"/api/price-books/{book.id}"
-    return _price_book_out(book, service.utc_today())
+    return _price_book_out(book, 0, service.utc_today())  # a new book has no prices

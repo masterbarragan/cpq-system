@@ -3,9 +3,17 @@ from enum import StrEnum
 
 from sqlalchemy import ColumnElement, Select, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, contains_eager
 
-from app.catalog.models import Category, PriceBook, Product, ProductChange, utcnow
+from app.catalog.models import (
+    Category,
+    Currency,
+    PriceBook,
+    PriceBookEntry,
+    Product,
+    ProductChange,
+    utcnow,
+)
 from app.catalog.schemas import (
     CategoryCreate,
     CategoryUpdate,
@@ -105,6 +113,7 @@ PRICE_BOOK_NAME_INDEX = "ux_price_books_name_ci"
 MAX_INT4 = 2**31 - 1
 
 CategoryRow = tuple[Category, int]
+PriceBookRow = tuple[PriceBook, int]
 
 
 class DuplicateSkuError(Exception):
@@ -450,19 +459,52 @@ def utc_today() -> date:
     return utcnow().date()
 
 
-def list_price_books(session: Session) -> list[PriceBook]:
+def _price_book_rows() -> Select[tuple[PriceBook, int]]:
+    """Price books with their price count (active and inactive prices) in a single query."""
+    count = (
+        select(func.count(PriceBookEntry.id))
+        .where(PriceBookEntry.price_book_id == PriceBook.id)
+        .correlate(PriceBook)
+        .scalar_subquery()
+    )
+    return select(PriceBook, count.label("price_count"))
+
+
+def list_price_books(session: Session) -> list[PriceBookRow]:
     """Active and inactive books by lower(name) in binary order, then id."""
     pg = session.get_bind().dialect.name == "postgresql"
     key = func.lower(PriceBook.name)
-    stmt = select(PriceBook).order_by(key.collate("C") if pg else key, PriceBook.id)
-    return list(session.scalars(stmt))
+    stmt = _price_book_rows().order_by(key.collate("C") if pg else key, PriceBook.id)
+    return [(row[0], row[1]) for row in session.execute(stmt)]
 
 
-def get_price_book(session: Session, price_book_id: int) -> PriceBook:
-    book = session.get(PriceBook, price_book_id) if _in_int4(price_book_id) else None
-    if book is None:
+def get_price_book(session: Session, price_book_id: int) -> PriceBookRow:
+    row = None
+    if _in_int4(price_book_id):
+        row = session.execute(_price_book_rows().where(PriceBook.id == price_book_id)).first()
+    if row is None:
         raise PriceBookNotFoundError(price_book_id)
-    return book
+    return row[0], row[1]
+
+
+def list_currencies(session: Session) -> list[Currency]:
+    return list(session.scalars(select(Currency).order_by(Currency.code)))
+
+
+def list_prices(session: Session, price_book_id: int) -> list[PriceBookEntry]:
+    """Active and inactive prices of a book by product SKU (binary order), then currency, in one
+    query with their products. Never ordered by `list_price` (see `app.money`)."""
+    get_price_book(session, price_book_id)
+    pg = session.get_bind().dialect.name == "postgresql"
+    stmt = (
+        select(PriceBookEntry)
+        .join(PriceBookEntry.product)
+        # the response has no category, so do not join it
+        .options(contains_eager(PriceBookEntry.product).lazyload(Product.category))
+        .where(PriceBookEntry.price_book_id == price_book_id)
+        .order_by(Product.sku.collate("C") if pg else Product.sku, PriceBookEntry.currency)
+    )
+    return list(session.scalars(stmt))
 
 
 class DuplicatePriceBookNameError(Exception):

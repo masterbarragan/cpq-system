@@ -354,19 +354,17 @@ def test_other_integrity_errors_not_labelled_duplicate(
     seeded: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A primary key collision is not a duplicate SKU: it must not become a 409."""
-    session.execute(text("UPDATE products SET id = 11 WHERE sku = 'UPS-3KVA-RM'"))
-    session.commit()
     from app.main import app
 
     c = TestClient(app, raise_server_exceptions=False)
-    # max(rowid)+1 is 12 here, so force the collision by pinning the id.
+    # force the collision by pinning the id of an existing product.
     from sqlalchemy import event
 
     from app.catalog.models import Product
 
     @event.listens_for(Product, "before_insert")
     def _pin(_m, _c, target) -> None:  # noqa: ANN001
-        target.id = 11
+        target.id = 10
 
     try:
         r = c.post("/api/products", json=BODY)

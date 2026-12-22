@@ -44,6 +44,8 @@ export const t = stylex.create({
   wStatus: { width: size.colStatus },
   wCount: { width: size.colCount },
   wDate: { width: size.colDate },
+  wCurrency: { width: size.colCurrency },
+  wPriceWide: { width: size.colPriceWide },
   thRight: { textAlign: 'right' },
   // Right-aligned counts: mono, tabular figures (style guide 4.3).
   cCount: { textAlign: 'right', fontFamily: font.mono, fontVariantNumeric: 'tabular-nums', fontSize: density.cellSize },
@@ -66,4 +68,5 @@ export const t = stylex.create({
   skelStatus: { width: '60%' },
   skelDate: { width: '80%' },
   skelCount: { width: '40%', marginInlineStart: 'auto' },
+  skelPrice: { width: '50%', marginInlineStart: 'auto' },
 });

@@ -33,6 +33,7 @@ from app.catalog.rules import (
     is_valid_sku,
     parse_iso_date,
 )
+from app.money import MoneyOut
 
 
 def _to_utc_z(value: datetime) -> str:
@@ -116,10 +117,54 @@ class PriceBookOut(BaseModel):
     created_at: UtcDatetime
     updated_at: UtcDatetime
     deactivated_at: UtcDatetime | None
+    price_count: int = Field(description="All prices of the book, active and inactive.")
 
 
 class PriceBookList(BaseModel):
     items: list[PriceBookOut]
+    total: int
+
+
+class CurrencyOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    code: str
+    name: str
+    minor_units: int = Field(description="Decimals used to display an amount.")
+
+
+class CurrencyList(BaseModel):
+    items: list[CurrencyOut]
+    total: int
+
+
+class PriceProductRef(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    sku: str
+    name: str
+    is_active: bool
+
+
+class PriceOut(BaseModel):
+    """A price of a price book (slice 017)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    price_book_id: int
+    product: PriceProductRef
+    currency: str
+    list_price: MoneyOut = Field(description="Exact stored value, a string with 4 decimals.")
+    is_active: bool
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
+    deactivated_at: UtcDatetime | None
+
+
+class PriceList(BaseModel):
+    items: list[PriceOut]
     total: int
 
 

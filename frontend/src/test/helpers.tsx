@@ -38,14 +38,15 @@ export function productList(rows = SEED): ProductList {
 /** The seeded price books (slice 015), in API order. */
 export const PRICE_BOOKS: readonly PriceBook[] = (
   [
-    [6, 'Distributor', '2026-01-01', null, 'current', true],
-    [2, 'List 2025', '2025-01-01', '2025-12-31', 'expired', true],
-    [3, 'List 2030', '2030-01-01', null, 'upcoming', true],
-    [4, 'Partner (retired)', '2024-01-01', null, 'current', false],
-    [5, 'QA display cases', '2026-01-01', null, 'current', true],
-    [1, 'Standard', '2026-01-01', null, 'current', true],
+    [6, 'Distributor', '2026-01-01', null, 'current', true, 0],
+    [2, 'List 2025', '2025-01-01', '2025-12-31', 'expired', true, 2],
+    [3, 'List 2030', '2030-01-01', null, 'upcoming', true, 1],
+    [4, 'Partner (retired)', '2024-01-01', null, 'current', false, 1],
+    [5, 'QA display cases', '2026-01-01', null, 'current', true, 5],
+    [1, 'Standard', '2026-01-01', null, 'current', true, 11],
   ] as const
-).map(([id, name, valid_from, valid_to, validity, is_active]) => ({
+).map(([id, name, valid_from, valid_to, validity, is_active, price_count]) => ({
+  price_count,
   id,
   name,
   valid_from,

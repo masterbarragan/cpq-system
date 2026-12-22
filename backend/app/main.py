@@ -16,7 +16,7 @@ from starlette.responses import Response
 from starlette.routing import Match, Route
 from starlette.types import Scope
 
-from app.catalog.router import categories_router, price_books_router
+from app.catalog.router import categories_router, currencies_router, price_books_router
 from app.catalog.router import router as products_router
 from app.db import database_url, get_engine
 
@@ -132,6 +132,7 @@ def create_app(static_dir: str | Path | None = None) -> FastAPI:
     api.include_router(products_router)
     api.include_router(categories_router)
     api.include_router(price_books_router)
+    api.include_router(currencies_router)
     app.include_router(api)
     if static_dir:
         _mount_static(app, Path(static_dir))

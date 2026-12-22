@@ -42,6 +42,7 @@ function mockApi({ books = PRICE_BOOKS, onPost, onList }: Options = {}) {
       created_at: '2026-12-21T09:00:00Z',
       updated_at: '2026-12-21T09:00:00Z',
       deactivated_at: null,
+      price_count: 0,
     };
     stored = [...stored, book].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
     return json(book, 201);
@@ -310,7 +311,7 @@ describe('saving (AC9, AC10)', () => {
       expect(names()).toEqual(['Distributor', 'List 2025', 'List 2030', 'Partner (retired)', 'Partner 2027', 'QA display cases', 'Standard']),
     );
     const cells = within(screen.getByTestId('price-book-row-7')).getAllByRole('gridcell').map((c) => c.textContent);
-    expect(cells).toEqual(['2027-01-01', '2027-12-31', 'Upcoming', 'Active']);
+    expect(cells).toEqual(['2027-01-01', '2027-12-31', 'Upcoming', 'Active', '0']);
     expect(screen.getByTestId('price-book-count')).toHaveTextContent('7 price books');
     await waitFor(() => expect(screen.getByTestId('step-price-books-sub')).toHaveTextContent('7 price books'));
     for (const input of [nameInput(), fromInput(), toInput()]) expect(input).toHaveValue('');

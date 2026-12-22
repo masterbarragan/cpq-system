@@ -38,6 +38,15 @@ def _scalar(url: str, sql: str) -> Any:
         engine.dispose()
 
 
+def _rows(url: str, sql: str) -> list[tuple]:
+    engine = create_engine(normalise_url(url))
+    try:
+        with engine.connect() as conn:
+            return [tuple(r) for r in conn.execute(text(sql)).all()]
+    finally:
+        engine.dispose()
+
+
 def test_drift_without_ignore_list(migrated: str) -> None:
     engine = create_engine(normalise_url(migrated))
     try:
@@ -49,7 +58,7 @@ def test_drift_without_ignore_list(migrated: str) -> None:
 
 
 def test_head_and_functional_index(migrated: str) -> None:
-    assert _scalar(migrated, "SELECT version_num FROM alembic_version") == "0005"
+    assert _scalar(migrated, "SELECT version_num FROM alembic_version") == "0006"
     assert _scalar(
         migrated,
         "SELECT indexdef FROM pg_indexes WHERE schemaname='public' "
@@ -58,12 +67,61 @@ def test_head_and_functional_index(migrated: str) -> None:
         "CREATE UNIQUE INDEX ux_categories_name_ci ON public.categories "
         "USING btree (lower((name)::text))"
     )
-    n_money = _scalar(
+    # the only money column is numeric(18, 4); nothing is real / double precision
+    assert _rows(
         migrated,
-        "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='public' "
+        "SELECT table_name, column_name, data_type, numeric_precision, numeric_scale "
+        "FROM information_schema.columns WHERE table_schema='public' "
         "AND data_type IN ('numeric','real','double precision')",
+    ) == [("price_book_entries", "list_price", "numeric", 18, 4)]
+
+
+def test_prices_exact_values_order_counts_and_constraints(migrated: str) -> None:
+    c = _pg_client(migrated)
+    standard = c.get("/api/price-books/1/prices").json()
+    assert standard["total"] == 11
+    assert [i["id"] for i in standard["items"]] == [1, 2, 3, 4, 11, 5, 6, 7, 8, 9, 10]
+    qa = c.get("/api/price-books/5/prices").json()["items"]
+    assert [i["list_price"] for i in qa] == [
+        "0.0050",
+        "0.0049",
+        "1234.5000",
+        "99999999999999.9999",
+        "0.0000",
+    ]
+    assert [i["currency"] for i in qa] == ["USD", "USD", "JPY", "USD", "GBP"]
+    counts = [b["price_count"] for b in c.get("/api/price-books").json()["items"]]
+    assert counts == [0, 2, 1, 1, 5, 11]
+    assert c.get("/api/currencies").json()["total"] == 4
+    assert _rows(
+        migrated,
+        "SELECT id, list_price::text, pg_typeof(list_price)::text FROM price_book_entries "
+        "WHERE id IN (6, 15) ORDER BY id",
+    ) == [(6, "3150.4950", "numeric"), (15, "99999999999999.9999", "numeric")]
+    assert (
+        _scalar(
+            migrated,
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+            "WHERE conname = 'ck_price_book_entries_list_price_nonneg'",
+        )
+        == "CHECK ((list_price >= (0)::numeric))"
     )
-    assert n_money == 0
+    insert = text(
+        "INSERT INTO price_book_entries (price_book_id, product_id, currency, list_price, "
+        "is_active, created_at, updated_at) VALUES (:b, :p, 'USD', :v, true, now(), now())"
+    )
+    engine = make_engine(migrated)
+    try:
+        with Session(engine) as s:
+            for params, constraint in [
+                ({"b": 1, "p": 5, "v": 1}, "ux_price_book_entries_book_product_currency"),
+                ({"b": 6, "p": 1, "v": -1}, "ck_price_book_entries_list_price_nonneg"),
+            ]:
+                with pytest.raises(IntegrityError, match=constraint):
+                    s.execute(insert, params)
+                s.rollback()
+    finally:
+        engine.dispose()
 
 
 def test_case_insensitive_category_rejected(migrated: str) -> None:
@@ -89,7 +147,7 @@ def test_upgrade_downgrade_upgrade(pg_url: str, monkeypatch: pytest.MonkeyPatch)
     )
     assert tables == "alembic_version"
     command.upgrade(cfg, "head")
-    assert _scalar(pg_url, "SELECT COUNT(*) FROM pg_tables WHERE schemaname='public'") == 5
+    assert _scalar(pg_url, "SELECT COUNT(*) FROM pg_tables WHERE schemaname='public'") == 7
 
 
 def test_every_public_table_has_rls(migrated: str) -> None:
@@ -108,6 +166,8 @@ def test_every_public_table_has_rls(migrated: str) -> None:
     assert [r[0] for r in rows] == [
         "alembic_version",
         "categories",
+        "currencies",
+        "price_book_entries",
         "price_books",
         "product_changes",
         "products",
@@ -129,6 +189,10 @@ def test_seed_twice_sequences_and_next_ids(migrated: str) -> None:
             assert tuple(cat_seq) == (7, True)
             book_seq = s.execute(text("SELECT last_value, is_called FROM price_books_id_seq")).one()
             assert tuple(book_seq) == (6, True)
+            price_seq = s.execute(
+                text("SELECT last_value, is_called FROM price_book_entries_id_seq")
+            ).one()
+            assert tuple(price_seq) == (20, True)
             cat = Category(name="QA Temp", created_at=utcnow())
             s.add(cat)
             s.flush()

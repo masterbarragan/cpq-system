@@ -18,6 +18,15 @@ export interface PriceBookValues {
 export type PriceBookField = keyof PriceBookValues;
 export type PriceBookFieldErrors = Partial<Record<PriceBookField, string>>;
 
+/** Unsaved input in the New price book panel: any field not empty (spaces count, as in slice 024). */
+export const hasUnsavedInput = (values: PriceBookValues): boolean => FIELDS.some((field) => values[field] !== '');
+
+/** What the panel tells the page at the moment of a row click. */
+export interface DraftState {
+  dirty: boolean;
+  saving: boolean;
+}
+
 /** In screen order: the first one with an error takes focus. */
 const FIELDS: readonly PriceBookField[] = ['name', 'validFrom', 'validTo'];
 

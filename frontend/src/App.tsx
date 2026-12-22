@@ -6,6 +6,7 @@ import { CatalogPage } from './features/catalog/CatalogPage';
 import { CatalogSection } from './features/catalog/CatalogSection';
 import { CategoriesPage } from './features/catalog/CategoriesPage';
 import { PlaceholderPage } from './features/placeholder/PlaceholderPage';
+import { PriceBookPage } from './features/priceBooks/PriceBookPage';
 import { PriceBooksPage } from './features/priceBooks/PriceBooksPage';
 import { PreferencesProvider } from './state/preferences';
 
@@ -41,6 +42,8 @@ export function App({ client }: { client?: QueryClient }) {
               <Route index element={null} />
               <Route path="new" element={null} />
             </Route>
+            {/* The static "new" segment above outranks ":id". */}
+            <Route path="price-books/:id" element={<PriceBookPage />} />
             <Route
               path="pricing"
               element={<PlaceholderPage testId="pricing-page" title="Pricing" sentence="Price calculation arrives in a later release." />}

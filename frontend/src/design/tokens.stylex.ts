@@ -115,6 +115,7 @@ export const size = stylex.defineVars({
   colSku: '140px',
   colCategory: '112px',
   colPrice: '112px',
+  colPriceWide: '208px',
   colCurrency: '64px',
   colStatus: '96px',
   colCount: '104px',

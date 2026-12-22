@@ -8,7 +8,7 @@ from typing import Any
 from urllib.parse import quote
 
 import pytest
-from sqlalchemy import Float, Numeric, create_engine, inspect
+from sqlalchemy import create_engine, inspect
 from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
 
@@ -16,6 +16,7 @@ from alembic import command
 from app import db
 from app.catalog import models  # noqa: F401  (registers tables)
 from tests.conftest import BACKEND_DIR, ENV_VARS, alembic_config
+from tests.money_guard import money_type_problems
 
 PASSWORD = "p@ss/w:rd%#?"
 ENCODED = quote(PASSWORD, safe="")
@@ -159,13 +160,6 @@ def test_alembic_with_only_migration_url_does_not_need_database_url(tmp_path: Pa
 
 
 def test_money_type_guard() -> None:
-    """No float money; any Numeric column must be Numeric(18, 4)."""
-    bad: list[str] = []
-    for table in db.Base.metadata.tables.values():
-        for col in table.columns:
-            t = col.type
-            if isinstance(t, Float):  # Float, REAL, DOUBLE, DOUBLE_PRECISION
-                bad.append(f"{table.name}.{col.name}: float type {t!r}")
-            elif isinstance(t, Numeric) and (t.precision, t.scale) != (18, 4):
-                bad.append(f"{table.name}.{col.name}: Numeric({t.precision}, {t.scale})")
-    assert bad == []
+    """No float money; any Numeric column must be Money, i.e. Numeric(18, 4) (spike 014)."""
+    assert "price_book_entries" in db.Base.metadata.tables  # the guard has something to check
+    assert money_type_problems(db.Base.metadata) == []
