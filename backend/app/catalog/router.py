@@ -38,6 +38,7 @@ from app.catalog.schemas import (
     PriceCreateBody,
     PriceList,
     PriceOut,
+    PriceUpdate,
     ProductChangeList,
     ProductChangeOut,
     ProductCreate,
@@ -826,18 +827,23 @@ def create_price(
     return PriceOut.model_validate(price)
 
 
+_PRICE_NOT_FOUND = {
+    "model": MessageResponse,
+    "description": "No such price book, or no price with this id in it.",
+    "content": {"application/json": {"example": {"detail": "Price 99 not found in price book 1"}}},
+}
+
+
+def _price_not_found(price_id: int, price_book_id: int) -> HTTPException:
+    return HTTPException(status_code=404, detail=price_not_found_message(price_id, price_book_id))
+
+
 @price_books_router.get(
     "/{book_id}/prices/{price_id}",
     response_model=PriceOut,
     responses={
         200: {"content": {"application/json": {"example": _EXAMPLE_NEW_PRICE}}},
-        404: {
-            "model": MessageResponse,
-            "description": "No such price book, or no price with this id in it.",
-            "content": {
-                "application/json": {"example": {"detail": "Price 99 not found in price book 1"}}
-            },
-        },
+        404: _PRICE_NOT_FOUND,
     },
 )
 def get_price(
@@ -848,6 +854,67 @@ def get_price(
     except service.PriceBookNotFoundError:
         raise _price_book_not_found(price_book_id) from None
     except service.PriceNotFoundError:
-        raise HTTPException(
-            status_code=404, detail=price_not_found_message(price_id, price_book_id)
-        ) from None
+        raise _price_not_found(price_id, price_book_id) from None
+
+
+_EXAMPLE_CHANGED_PRICE = {
+    "id": 5,
+    "price_book_id": 1,
+    "product": {
+        "id": 5,
+        "sku": "SRV-R740-01",
+        "name": "Rack Server R740, 2x Xeon Silver, 128 GB",
+        "is_active": True,
+    },
+    "currency": "USD",
+    "list_price": "1299.9950",
+    "is_active": True,
+    "created_at": "2026-12-17T09:00:00Z",
+    "updated_at": "2026-12-17T11:20:00Z",
+    "deactivated_at": None,
+}
+
+
+@price_books_router.patch(
+    "/{book_id}/prices/{price_id}",
+    response_model=PriceOut,
+    responses={
+        200: {"content": {"application/json": {"example": _EXAMPLE_CHANGED_PRICE}}},
+        404: _PRICE_NOT_FOUND,
+        422: {
+            "model": ErrorResponse,
+            "description": 'Validation errors: "Price is required", "Price must be a string, '
+            'e.g. \\"1249.99\\"", "Price cannot be negative", "Enter a number, e.g. 1249.99", '
+            '"At most 4 decimal places", "At most 14 digits before the decimal point", or an '
+            "unknown field (only list_price can change).",
+            "content": {
+                "application/json": {
+                    "example": {
+                        "detail": [
+                            {
+                                "loc": ["body", "list_price"],
+                                "msg": "Price is required",
+                                "type": "value_error",
+                            }
+                        ]
+                    }
+                }
+            },
+        },
+    },
+)
+def update_price(
+    price_book_id: Annotated[int, Path(alias="book_id")],
+    price_id: int,
+    payload: PriceUpdate,
+    session: SessionDep,
+) -> PriceOut:
+    """Change the list price of a price. The body is checked first, then the book, then the price.
+    Sending the stored amount writes nothing. Last save wins."""
+    try:
+        price = service.update_price(session, price_book_id, price_id, payload)
+    except service.PriceBookNotFoundError:
+        raise _price_book_not_found(price_book_id) from None
+    except service.PriceNotFoundError:
+        raise _price_not_found(price_id, price_book_id) from None
+    return PriceOut.model_validate(price)

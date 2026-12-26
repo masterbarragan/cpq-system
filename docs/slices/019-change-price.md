@@ -3,7 +3,8 @@ id: 019
 type: story
 epic: Price books
 title: Change a price in a price book
-status: spec-approved
+status: committed
+approved_on: 2026-12-26
 jira: PLAY-97
 jira_epic: PLAY-91
 depends_on: [001, 002, 014, 015, 017, 018]
@@ -152,6 +153,9 @@ Run `uv run python -m app.seed --reset` first.
 | U10 | AC12 | Open the panel, show errors (U4), run **axe DevTools** in dark and light (automated: `vitest-axe`) | 0 violations |
 | U11 | AC4 | Open the SRV-R740-01 USD row again (field `1299.9950`), type `1299.995`, Save | "Save" becomes enabled (the text differs); the save succeeds with the "updated" banner; `SELECT updated_at FROM price_book_entries WHERE id = 5;` shows the same value as right after U2 (no write) |
 | U12 | AC5, AC8 | Open the `CAB-CAT6A-50` `USD` row (`/price-books/1/prices/1/edit`), List price `-0.00`, Tab, Save | No error under List price; banner "Price for CAB-CAT6A-50 in USD updated"; the field shows `0.0000`; the row shows `0.00 USD` with no dotted underline |
+| U13 | AC7 | On `/price-books/1`, click exactly on the price digits of `STO-NAS-24T` (`3,150.50`, dotted underline), then press the browser's Back button once | The panel opens for `STO-NAS-24T`; one Back closes it (the row opens once, not twice). Hovering the price still shows the exact value |
+| U14 | AC8 | DevTools › Network › "3G": open the `SW-ERP-ENT` row, List price `1900`, Save, and press "+ Add price" and another row while it saves | Nothing switches until the save ends; exactly one `PATCH`; then the "updated" banner. Turn throttling off |
+| U15 | AC9 | Open the `SW-ERP-ENT` row, turn on DevTools › Network › "Offline", type another price, Save; then type the original price back. Turn "Offline" off | After Save: a "Could not…" banner, and the typed text stays. With the original text back: the banner is gone and "Save" is disabled |
 
 ## Definition of Done
 - [ ] Migration + API + UI implemented, matching the contract

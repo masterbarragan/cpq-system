@@ -385,6 +385,39 @@ def test_app_reads_with_rls_on(migrated: str) -> None:
     assert c.get("/api/products").json()["total"] == 10
 
 
+def test_change_price_exact_values_and_no_op(migrated: str) -> None:
+    c = _pg_client(migrated)
+    url = "/api/price-books/1/prices/5"
+    row = (
+        "SELECT list_price::text, pg_typeof(list_price)::text, updated_at, created_at, "
+        "product_id, currency, is_active FROM price_book_entries WHERE id = 5"
+    )
+    before = _rows(migrated, row)[0]
+    r = c.patch(url, json={"list_price": "1299.995"})
+    assert (r.status_code, r.json()["list_price"]) == (200, "1299.9950"), r.text
+    assert c.get(url).json() == r.json()
+    after = _rows(migrated, row)[0]
+    assert after[:2] == ("1299.9950", "numeric")
+    assert after[2] > before[2]
+    assert after[3:] == before[3:]
+    for value in ("1299.995", "1299.9950", "01299.995"):
+        assert c.patch(url, json={"list_price": value}).json() == r.json()
+    assert _rows(migrated, row)[0] == after  # no write
+    for value, stored in [
+        ("99999999999999.9999", "99999999999999.9999"),
+        ("99999999999999.9998", "99999999999999.9998"),  # one step apart: not a no-op
+        ("-0.00", "0.0000"),
+    ]:
+        assert c.patch(url, json={"list_price": value}).json()["list_price"] == stored
+        assert _rows(migrated, row)[0][0] == stored
+    body = {"list_price": "1"}
+    assert c.patch("/api/price-books/2/prices/5", json=body).status_code == 404
+    assert c.patch(f"/api/price-books/1/prices/{2**31}", json=body).status_code == 404
+    assert c.patch(f"/api/price-books/{2**31}/prices/5", json=body).status_code == 404
+    assert c.patch(url, json={"list_price": "1\u0000"}).status_code == 422
+    assert _scalar(migrated, "SELECT COUNT(*) FROM price_book_entries") == 20
+
+
 def _pg_client(url: str) -> TestClient:
     engine = make_engine(url)
     with Session(engine) as s:

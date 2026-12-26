@@ -116,4 +116,8 @@ export const f = stylex.create({
     clip: { default: null, ':empty': 'rect(0 0 0 0)' },
   },
   actions: { display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: space.s8 },
+  // Skeleton of an edit panel while its record loads (4.10).
+  skeleton: { display: 'flex', flexDirection: 'column', gap: space.s6 },
+  skelLabel: { display: 'block', width: '30%', height: space.s10, borderRadius: radius.badge, backgroundColor: color.surfaceDisabled },
+  skelInput: { display: 'block', width: '100%', height: size.target, borderRadius: radius.control, backgroundColor: color.surfaceDisabled },
 });

@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { Form } from 'react-aria-components';
 import { useCurrencies } from '../../api/currencies';
 import { useAddPrice } from '../../api/priceBooks';
@@ -14,6 +14,7 @@ import { countErrors } from '../../components/form/serverIssues';
 import { useDeferredBlur } from '../../components/form/useDeferredBlur';
 import { useFailureFocus } from '../../components/form/useFailureFocus';
 import { PriceField } from './PriceField';
+import { useBusy } from './useBusy';
 import {
   firstInvalidPriceField,
   mapPriceIssues,
@@ -33,16 +34,19 @@ interface Props {
   onClose: () => void;
   /** Changes when "+ Add price" is pressed while the panel is already open: focus Product again. */
   focusSignal?: number;
+  /** True while a save runs: the page ignores row clicks meanwhile. */
+  busyRef?: MutableRefObject<boolean>;
 }
 
 /** "Add price" side panel (slice 018), built on the shared form kit. */
-export function PriceForm({ bookId, onClose, focusSignal = 0 }: Props) {
+export function PriceForm({ bookId, onClose, focusSignal = 0, busyRef }: Props) {
   // Always re-read when the panel opens: a product may have been created or deactivated meanwhile.
   const products = useProducts(ACTIVE_PRODUCTS, { refetchOnMount: 'always' });
   const currencies = useCurrencies();
   const queryClient = useQueryClient();
   const add = useAddPrice(bookId);
   const pending = add.isPending;
+  useBusy(busyRef, pending);
 
   const [typed, setTyped] = useState<PriceValues>(EMPTY);
   const [errors, setErrors] = useState<PriceFieldErrors>({});
@@ -129,6 +133,7 @@ export function PriceForm({ bookId, onClose, focusSignal = 0 }: Props) {
       return;
     }
     inFlight.current = true;
+    if (busyRef) busyRef.current = true; // at once: a press can arrive before `pending` has rendered
     failureFocus.remember();
     add.mutate(input, {
       onSuccess: (price) => {
@@ -159,6 +164,7 @@ export function PriceForm({ bookId, onClose, focusSignal = 0 }: Props) {
       },
       onSettled: () => {
         inFlight.current = false;
+        if (busyRef) busyRef.current = false;
       },
     });
   }

@@ -72,10 +72,12 @@ export function usePriceBook(id: number | null) {
   });
 }
 
+const pricesKey = (bookId: number | null) => [...priceBooksKey, 'prices', bookId] as const;
+
 /** The book's prices in the API's order. Re-read on every visit: product names and SKUs can change meanwhile. */
 export function usePrices(id: number | null) {
   return useQuery({
-    queryKey: [...priceBooksKey, 'prices', id],
+    queryKey: pricesKey(id),
     queryFn: ({ signal }) => getJson<PriceList>(`/api/price-books/${id}/prices`, signal),
     enabled: id !== null,
     refetchOnMount: 'always',
@@ -111,6 +113,41 @@ export function useAddPrice(bookId: number) {
     networkMode: 'always',
     onSettled: (_price, error) => {
       // After a 404 the form stays up with its message; reading the book again would swap the page for "not found".
+      if (error instanceof ApiError && error.status === 404) return;
+      void queryClient.cancelQueries({ queryKey: priceBooksKey }).then(() => queryClient.invalidateQueries({ queryKey: priceBooksKey }));
+    },
+  });
+}
+
+const priceKey = (bookId: number, priceId: number | null) => [...priceBooksKey, 'price', bookId, priceId] as const;
+
+/** One price, for the edit panel. `priceId: null` (not an id) sends nothing. */
+export function usePrice(bookId: number, priceId: number | null) {
+  return useQuery({
+    queryKey: priceKey(bookId, priceId),
+    queryFn: ({ signal }) => getJson<Price>(`/api/price-books/${bookId}/prices/${priceId}`, signal),
+    enabled: priceId !== null,
+    refetchOnMount: 'always',
+  });
+}
+
+/** Changes the list price (the only editable field); `listPrice` is the typed decimal text. */
+export function useUpdatePrice(bookId: number, priceId: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (listPrice: string) => sendJson<Price>('PATCH', `/api/price-books/${bookId}/prices/${priceId}`, { list_price: listPrice }),
+    networkMode: 'always',
+    // Awaited before the form's own callback: the field shows the stored value as soon as its draft is dropped.
+    onSuccess: async (price) => {
+      // A read still in flight may predate the write and would put the old value back.
+      const listKey = pricesKey(bookId);
+      await Promise.all([priceKey(bookId, priceId), listKey].map((queryKey) => queryClient.cancelQueries({ queryKey })));
+      queryClient.setQueryData(priceKey(bookId, priceId), price);
+      // The row is right even if the re-read below fails.
+      queryClient.setQueryData<PriceList>(listKey, (list) => list && { ...list, items: list.items.map((p) => (p.id === price.id ? price : p)) });
+    },
+    onSettled: (_price, error) => {
+      // After a 404 the form stays up with its message; reading again would swap it for "not found".
       if (error instanceof ApiError && error.status === 404) return;
       void queryClient.cancelQueries({ queryKey: priceBooksKey }).then(() => queryClient.invalidateQueries({ queryKey: priceBooksKey }));
     },

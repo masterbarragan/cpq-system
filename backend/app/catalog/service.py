@@ -19,6 +19,7 @@ from app.catalog.schemas import (
     CategoryUpdate,
     PriceBookCreate,
     PriceCreate,
+    PriceUpdate,
     ProductCreate,
     ProductUpdate,
 )
@@ -537,6 +538,21 @@ def get_price(session: Session, price_book_id: int, price_id: int) -> PriceBookE
         price = session.scalars(stmt).first()
     if price is None:
         raise PriceNotFoundError
+    return price
+
+
+def update_price(
+    session: Session, price_book_id: int, price_id: int, data: PriceUpdate
+) -> PriceBookEntry:
+    """Change the list price; any price can be changed, whatever the state of it, its product or
+    its book. Writes (and bumps updated_at) only when the amount changes. Last save wins."""
+    price = get_price(session, price_book_id, price_id)
+    # both are Decimals: compared here, never in SQL (see `app.money`)
+    if data.list_price == price.list_price:
+        return price
+    price.list_price = data.list_price
+    price.updated_at = utcnow()
+    session.commit()
     return price
 
 

@@ -214,6 +214,15 @@ class PriceCreate(PriceRequestBase):
 PriceCreateBody = Annotated[PriceCreate, WrapValidator(lambda value, _handler: value)]
 
 
+class PriceUpdate(PriceRequestBase):
+    """Body of PATCH /api/price-books/{book_id}/prices/{price_id}: only the list price can change;
+    extra fields are rejected."""
+
+    model_config = ConfigDict(json_schema_extra={"examples": [{"list_price": "1299.995"}]})
+
+    list_price: PriceIn = Field(description="A string with at most 4 decimals, zero or more.")
+
+
 def _clean_name(value: str, max_length: int, too_long_message: str) -> str:
     """Name rules shared by categories and price books: trimmed, required, no control
     characters, limited length."""

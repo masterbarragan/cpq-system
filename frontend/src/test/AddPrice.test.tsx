@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { axe } from 'vitest-axe';
@@ -489,6 +489,18 @@ describe('success (AC12, AC13)', () => {
     await user.keyboard('{Escape}');
     await waitFor(() => expect(panel()).toBeNull());
     await waitFor(() => expect(addButton()).toHaveFocus());
+  });
+
+  it('a row pressed right after Save, before the form has re-rendered, does not replace the form', async () => {
+    mockApi({ onPost: () => new Promise<Response>(() => {}) });
+    const user = userEvent.setup();
+    renderApp('/price-books/1');
+    await openForm(user);
+    await fill(user, 'SUP-PRM-1Y', 'EUR', '450');
+    fireEvent.click(save());
+    fireEvent.click(screen.getByTestId('price-row-5'));
+    expect(router.url).toBe('/price-books/1/prices/new');
+    await waitFor(() => expect(screen.getByTestId('form-cancel')).toBeDisabled());
   });
 
   it('posts once while saving, locks the form and ignores Escape and Cancel', async () => {

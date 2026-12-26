@@ -46,6 +46,7 @@ export function App({ client }: { client?: QueryClient }) {
             <Route path="price-books/:id" element={<PriceBookPage />}>
               <Route index element={null} />
               <Route path="prices/new" element={null} />
+              <Route path="prices/:priceId/edit" element={null} />
             </Route>
             <Route
               path="pricing"

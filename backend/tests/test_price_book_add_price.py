@@ -471,7 +471,10 @@ def test_openapi(seeded: TestClient) -> None:
     spec = seeded.get("/openapi.json").json()
     post = spec["paths"]["/api/price-books/{book_id}/prices"]["post"]
     assert {"201", "404", "409", "422"} <= set(post["responses"])
-    assert set(spec["paths"]["/api/price-books/{book_id}/prices/{price_id}"]) == {"get"}
+    assert set(spec["paths"]["/api/price-books/{book_id}/prices/{price_id}"]) == {
+        "get",
+        "patch",
+    }  # PATCH: slice 019
     body = post["requestBody"]
     assert body["required"] is True
     assert body["content"]["application/json"]["schema"] == {

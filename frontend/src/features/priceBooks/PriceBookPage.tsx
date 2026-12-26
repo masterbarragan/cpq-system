@@ -14,6 +14,7 @@ import { hasHiddenPrecision } from '../../lib/money';
 import { LoadingTable } from '../catalog/LoadingTable';
 import { pg } from '../catalog/pageStyles';
 import { priceCount } from './priceCount';
+import { PriceEditPanel } from './PriceEditPanel';
 import { PriceForm } from './PriceForm';
 import { VALIDITY_LABEL } from './PriceBookTable';
 import { PRICE_SKELETON, PriceTable } from './PriceTable';
@@ -38,8 +39,8 @@ const s = stylex.create({
   hint: { margin: 0, paddingInline: space.s12, paddingBottom: space.s8, color: color.textMuted, fontSize: type.small },
 });
 
-/** The id in `/price-books/:id`: a positive integer, else null ("Price book not found", nothing is requested). */
-function parsePriceBookId(raw: string | undefined): number | null {
+/** A book or price id from the URL: a positive integer, else null ("not found", nothing is requested). */
+function parseId(raw: string | undefined): number | null {
   if (raw === undefined || !/^[1-9][0-9]*$/.test(raw)) return null;
   const id = Number(raw); // an id, not money
   return Number.isSafeInteger(id) ? id : null;
@@ -48,13 +49,14 @@ function parsePriceBookId(raw: string | undefined): number | null {
 const isNotFound = (error: unknown) => error instanceof ApiError && error.status === 404;
 
 /**
- * One price book and its prices (slice 017), with the "Add price" panel (slice 018). The panel is a route
- * (/price-books/:id/prices/new) but this page stays mounted, so the table is never remounted when it opens or closes.
+ * One price book and its prices (slice 017), with the "Add price" (slice 018) and "Edit price" (slice 019) panels. The
+ * panels are routes (/prices/new, /prices/:priceId/edit) but this page stays mounted, so the table is never remounted
+ * when one opens or closes.
  * Money is shown only once the currencies' decimals are known.
  */
 export function PriceBookPage() {
   const navigate = useNavigate();
-  const id = parsePriceBookId(useParams().id);
+  const id = parseId(useParams().id);
   const book = usePriceBook(id);
   const prices = usePrices(id);
   const currencies = useCurrencies();
@@ -73,15 +75,32 @@ export function PriceBookPage() {
 
   // The panel needs a book that exists: an unknown or invalid id on the /prices/new route only says "not found".
   const formOpen = useMatch(`${LIST_URL}/:id/prices/new`) !== null;
+  const editRaw = useMatch(`${LIST_URL}/:id/prices/:priceId/edit`)?.params.priceId;
+  const editId = parseId(editRaw);
+  const busyRef = useRef(false); // set by the open Add / Edit price form
   const addButton = useRef<HTMLButtonElement>(null);
   const [focusProduct, setFocusProduct] = useState(0);
   function openForm() {
+    // As row clicks: leaving now would unmount the form and a failed save would go unseen.
+    if (busyRef.current) return;
     if (formOpen) setFocusProduct((n) => n + 1);
     else navigate(`${LIST_URL}/${id}/prices/new`);
   }
   function closeForm() {
     navigate(`${LIST_URL}/${id}`);
     addButton.current?.focus();
+  }
+  // No "unsaved changes" question between price panels: out of scope (019).
+  function openEdit(priceId: number) {
+    // The row already being edited, or a save in flight (as Cancel and Escape): nothing happens.
+    if (priceId === editId || busyRef.current) return;
+    navigate(`${LIST_URL}/${id}/prices/${priceId}/edit`);
+  }
+  /** Back to the row that opened the panel; "+ Add price" when there is no such row. */
+  function closeEdit() {
+    const row = editId === null ? null : document.querySelector<HTMLElement>(`[data-price-id="${editId}"]`);
+    navigate(`${LIST_URL}/${id}`);
+    (row ?? addButton.current)?.focus();
   }
 
   // The row that opened this page is gone, and its focus with it: move it to the title (again once the name replaces
@@ -155,13 +174,22 @@ export function PriceBookPage() {
                   Dotted underline: hover or focus for the exact value
                 </p>
               )}
-              <PriceTable prices={prices.data.items} minorUnits={minorUnits} onAddPrice={openForm} />
+              <PriceTable
+                prices={prices.data.items}
+                minorUnits={minorUnits}
+                onAddPrice={openForm}
+                editingId={editRaw === undefined ? null : editId}
+                onOpen={openEdit}
+              />
             </>
           )}
         </Panel>
       </div>
       {formOpen && id !== null && header !== undefined && (
-        <PriceForm key={id} bookId={id} onClose={closeForm} focusSignal={focusProduct} />
+        <PriceForm key={id} bookId={id} onClose={closeForm} focusSignal={focusProduct} busyRef={busyRef} />
+      )}
+      {editRaw !== undefined && id !== null && header !== undefined && (
+        <PriceEditPanel key={`${id}-${editRaw}`} bookId={id} priceId={editId} onClose={closeEdit} busyRef={busyRef} />
       )}
     </div>
   );

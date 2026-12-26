@@ -5,16 +5,9 @@ import { useProduct } from '../../api/products';
 import { Button } from '../../components/Button';
 import { StateBlock } from '../../components/StateBlock';
 import { f } from '../../components/form/formStyles';
-import { color, radius, size, space } from '../../design/tokens.stylex';
 import { ui } from '../../design/ui';
 import { ProductEditForm } from './ProductEditForm';
 import type { DraftState } from './productForm';
-
-const s = stylex.create({
-  skeleton: { display: 'flex', flexDirection: 'column', gap: space.s6 },
-  skelLabel: { display: 'block', width: '30%', height: space.s10, borderRadius: radius.badge, backgroundColor: color.surfaceDisabled },
-  skelInput: { display: 'block', width: '100%', height: size.target, borderRadius: radius.control, backgroundColor: color.surfaceDisabled },
-});
 
 interface Props {
   /** null: the id in the URL is not a number. */
@@ -78,9 +71,9 @@ export function ProductEditPanel({ id, onClose, draftRef }: Props) {
       </p>
       <div aria-hidden="true" data-testid="product-form-skeleton" {...stylex.props(f.form)}>
         {['sku', 'name', 'category'].map((field) => (
-          <div key={field} data-testid={`product-form-skeleton-${field}`} {...stylex.props(s.skeleton)}>
-            <span {...stylex.props(s.skelLabel)} />
-            <span {...stylex.props(s.skelInput)} />
+          <div key={field} data-testid={`product-form-skeleton-${field}`} {...stylex.props(f.skeleton)}>
+            <span {...stylex.props(f.skelLabel)} />
+            <span {...stylex.props(f.skelInput)} />
           </div>
         ))}
       </div>
