@@ -1,4 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
+import type { MutableRefObject } from 'react';
 import { isNotFound } from '../../api/categories';
 import { useProduct } from '../../api/products';
 import { Button } from '../../components/Button';
@@ -7,6 +8,7 @@ import { f } from '../../components/form/formStyles';
 import { color, radius, size, space } from '../../design/tokens.stylex';
 import { ui } from '../../design/ui';
 import { ProductEditForm } from './ProductEditForm';
+import type { DraftState } from './productForm';
 
 const s = stylex.create({
   skeleton: { display: 'flex', flexDirection: 'column', gap: space.s6 },
@@ -18,13 +20,15 @@ interface Props {
   /** null: the id in the URL is not a number. */
   id: number | null;
   onClose: () => void;
+  /** Handed to the form: there is nothing to lose while loading, not found or failed (slice 025). */
+  draftRef?: MutableRefObject<(() => DraftState) | null>;
 }
 
 /**
  * "Edit product" panel states (slice 005): skeleton while loading, "Product not found" for a 404 (or an id that is not
  * a number), a retry for any other failure, else the form. The page keys it by the id in the URL.
  */
-export function ProductEditPanel({ id, onClose }: Props) {
+export function ProductEditPanel({ id, onClose, draftRef }: Props) {
   const query = useProduct(id);
 
   if (id === null || isNotFound(query.error)) {
@@ -45,7 +49,7 @@ export function ProductEditPanel({ id, onClose }: Props) {
       </section>
     );
   }
-  if (query.data !== undefined) return <ProductEditForm product={query.data} onClose={onClose} />;
+  if (query.data !== undefined) return <ProductEditForm product={query.data} onClose={onClose} draftRef={draftRef} />;
   if (query.isError && !query.isFetching) {
     return (
       <section aria-label="Edit product" data-testid="product-form-error" {...stylex.props(ui.panel, f.panel)}>

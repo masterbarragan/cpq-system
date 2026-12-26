@@ -43,14 +43,17 @@ Each slice spec in [`docs/slices/`](docs/slices/) is the source of truth, and it
 | [022](docs/slices/022-deactivate-reactivate-price-book.md) | Story | Deactivate and reactivate a price book (soft delete) | Price books ([PLAY-91](https://masterbarragan.atlassian.net/browse/PLAY-91)) | [PLAY-100](https://masterbarragan.atlassian.net/browse/PLAY-100) | 001, 002, 015, 017, 021 | spec-approved |
 | [023](docs/slices/023-look-up-price.md) | Story | Look up the list price of a product in a price book on a date | Price books ([PLAY-91](https://masterbarragan.atlassian.net/browse/PLAY-91)) | [PLAY-101](https://masterbarragan.atlassian.net/browse/PLAY-101) | 001, 002, 014, 015, 017 | spec-approved |
 | [024](docs/slices/024-keep-new-product-draft.md) | Story | Ask before a row click discards an unsaved new product | Product catalog ([PLAY-51](https://masterbarragan.atlassian.net/browse/PLAY-51)) | [PLAY-86](https://masterbarragan.atlassian.net/browse/PLAY-86) | 004, 005, 006 | committed |
-| [025](docs/slices/025-keep-unsaved-product-edit.md) | Story | Ask before a row click discards unsaved changes to a product | Product catalog ([PLAY-51](https://masterbarragan.atlassian.net/browse/PLAY-51)) | [PLAY-87](https://masterbarragan.atlassian.net/browse/PLAY-87) | 005, 006, 008, 024 | spec-approved |
+| [025](docs/slices/025-keep-unsaved-product-edit.md) | Story | Ask before a row click discards unsaved changes to a product | Product catalog ([PLAY-51](https://masterbarragan.atlassian.net/browse/PLAY-51)) | [PLAY-87](https://masterbarragan.atlassian.net/browse/PLAY-87) | 005, 006, 008, 024 | committed |
 | [026](docs/slices/026-keep-unsaved-category-input.md) | Story | Ask before a row click discards unsaved category input | Product catalog ([PLAY-51](https://masterbarragan.atlassian.net/browse/PLAY-51)) | [PLAY-103](https://masterbarragan.atlassian.net/browse/PLAY-103) | 007, 024 | spec-approved |
+| [027](docs/slices/027-reject-invisible-name-characters.md) | Story | Reject invisible and direction characters in names | Price books ([PLAY-91](https://masterbarragan.atlassian.net/browse/PLAY-91)) | [PLAY-104](https://masterbarragan.atlassian.net/browse/PLAY-104) | 004, 005, 007, 016 | spec-approved |
+| [028](docs/slices/028-show-times-in-local-time.md) | Story | Show times in the user's local time instead of UTC | Product catalog ([PLAY-51](https://masterbarragan.atlassian.net/browse/PLAY-51)) | [PLAY-105](https://masterbarragan.atlassian.net/browse/PLAY-105) | 005, 008 | spec-approved |
+| [029](docs/slices/029-rounded-prices-not-announced-as-buttons.md) | Story | Stop announcing rounded prices as buttons to screen readers | Price books ([PLAY-91](https://masterbarragan.atlassian.net/browse/PLAY-91)) | [PLAY-106](https://masterbarragan.atlassian.net/browse/PLAY-106) | 017 | spec-approved |
 
-**Build order for the catalog:** 002 → 003 → 004 → 007 → 005 → 006 → 008 → 024 → 025 → 026. Categories (007) come before editing (005), so the edit form can hide inactive categories.
+**Build order for the catalog:** 002 → 003 → 004 → 007 → 005 → 006 → 008 → 024 → 025 → 026. 028 needs only 005 and 008, so it can be built at any time. Categories (007) come before editing (005), so the edit form can hide inactive categories.
 
 **Build order for online deployment:** 009 (done) → 010 → 011 (done, on GitLab) → 012 (move to https://github.com/masterbarragan/cpq-system and GitHub Actions) → 013 (retire GitLab).
 
-**Build order for price books:** 014 (spike) → 015 → 016 → 017 → 018 → 019 → 020 → 021 → 022 → 023. 015 and 016 store no money, so they can be built while the spike runs.
+**Build order for price books:** 014 (spike) → 015 → 016 → 017 → 018 → 019 → 020 → 021 → 022 → 023. 015 and 016 store no money, so they can be built while the spike runs. 027 needs only 016 and the catalog, so it can be built at any time. 029 needs only 017, so it can also be built at any time.
 
 **Not yet specced:** the Pricing epic. Prices live only in price books; the notes are in [docs/backlog/price-books-notes.md](docs/backlog/price-books-notes.md).
 

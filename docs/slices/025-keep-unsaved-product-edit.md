@@ -3,7 +3,8 @@ id: 025
 type: story
 epic: Product catalog
 title: Ask before a row click discards unsaved changes to a product
-status: spec-approved
+status: committed
+approved_on: 2026-12-26
 jira: PLAY-87
 jira_epic: PLAY-51
 depends_on: [005, 006, 008, 024]
@@ -87,6 +88,7 @@ The slice adds no endpoint, so the API level only checks that nothing was writte
 | U9 | AC6 | Throttle to "3G" again. On `/catalog/10/edit` click "Reactivate" and click another row straight away | No dialog and the panel stays; then the banner "Product UPS-3KVA-RM reactivated". Turn throttling off |
 | U10 | AC1 | DevTools › Network › "Offline". On an open Edit product panel change Name and click "Save"; after the red banner click another row, then "Keep editing". Turn Offline off | The dialog opens after the failed save; the change is still there |
 | U11 | AC1 | With the dialog open, run the **axe DevTools** extension (the automated check is `vitest-axe` in `npm run test`) | 0 violations, in dark and light |
+| U12 | AC1 | Open `/catalog`, click the `SRV-R740-01` row, change Name to `Back test`, click the `LIC-VPN-100` row, then press the browser's Back button with the dialog open. Click the `SRV-R740-01` row again | Back closes the dialog and the panel (URL `/catalog`); the panel opens again with the stored name, with no dialog |
 
 Afterwards run `uv run python -m app.seed --reset`.
 

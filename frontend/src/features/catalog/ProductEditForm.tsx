@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { Form } from 'react-aria-components';
 import { categoriesKey, useCategories } from '../../api/categories';
 import { useSetProductActive, useUpdateProduct, type Product } from '../../api/products';
@@ -22,8 +22,10 @@ import {
   changedFields,
   errorCount,
   firstInvalid,
+  hasProductChanges,
   mapServerIssues,
   validate,
+  type DraftState,
   type FieldErrors,
   type FieldName,
   type FormValues,
@@ -40,6 +42,8 @@ interface Props {
   product: Product;
   /** Cancel, Escape: the page closes the panel and returns focus to the row. */
   onClose: () => void;
+  /** The page reads this at the moment of a row click (slice 025). Cleared on unmount. */
+  draftRef?: MutableRefObject<(() => DraftState) | null>;
 }
 
 /** Options of the Category select: the active categories, plus the product's own category when it is inactive. */
@@ -58,7 +62,7 @@ function categoryOptions(product: Product, active: readonly CategoryOption[] | u
  * "Edit product" form (slice 005): the 004 panel shell and fields, filled from the stored product. Only changed fields
  * are sent. The page keys it by product id, so nothing of one product, and no late reply for it, can reach another.
  */
-export function ProductEditForm({ product, onClose }: Props) {
+export function ProductEditForm({ product, onClose, draftRef }: Props) {
   const categories = useCategories('active', { refetchOnMount: 'always' });
   const queryClient = useQueryClient();
   const update = useUpdateProduct();
@@ -88,7 +92,7 @@ export function ProductEditForm({ product, onClose }: Props) {
     categoryId: categoryDraft ?? product.category.id,
     isActive: product.is_active,
   };
-  const unchanged = Object.keys(changedFields(values, product)).length === 0;
+  const unchanged = !hasProductChanges(values, product);
 
   const active = categories.isSuccess ? categories.data.items : undefined;
   const options = categoryOptions(product, active);
@@ -104,6 +108,25 @@ export function ProductEditForm({ product, onClose }: Props) {
   useEffect(() => {
     valuesRef.current = values;
   });
+
+  // What the page's row-click check reads. The success of a save writes it directly, so the page never sees changes
+  // that are already stored. `inFlight` / `toggleInFlight` are set synchronously when a request starts.
+  const probeRef = useRef({ values, product });
+  useEffect(() => {
+    probeRef.current = { values, product };
+  });
+  useEffect(() => {
+    if (!draftRef) return;
+    const probe = (): DraftState => ({
+      dirty: hasProductChanges(probeRef.current.values, probeRef.current.product),
+      saving: inFlight.current || toggleInFlight.current,
+      storedSku: probeRef.current.product.sku,
+    });
+    draftRef.current = probe;
+    return () => {
+      if (draftRef.current === probe) draftRef.current = null;
+    };
+  }, [draftRef]);
 
   function focusField(field: FieldName) {
     const target = { sku: skuRef, name: nameRef, category: categoryRef, active: saveRef }[field].current;
@@ -177,6 +200,10 @@ export function ProductEditForm({ product, onClose }: Props) {
       {
         onSuccess: (stored) => {
           blurs.clearHeld();
+          probeRef.current = {
+            values: { sku: stored.sku, name: stored.name, categoryId: stored.category.id, isActive: stored.is_active },
+            product: stored,
+          };
           setSkuDraft(null);
           setNameDraft(null);
           setCategoryDraft(null);

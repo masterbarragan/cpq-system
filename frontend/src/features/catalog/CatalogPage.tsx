@@ -30,11 +30,13 @@ export function CatalogPage() {
   const [focusSku, setFocusSku] = useState(0);
   const [text, setText] = useState(query.q);
   const committedQ = useRef(query.q);
-  const draftRef = useRef<(() => DraftState) | null>(null); // set by the open New product panel
-  const [discardFor, setDiscardFor] = useState<number | null>(null); // row whose click is waiting for an answer
+  const draftRef = useRef<(() => DraftState) | null>(null); // set by the open New / Edit product form
+  const openPanel = formOpen ? 'new' : editMatch !== null ? `edit-${editRaw}` : null;
+  // The row click waiting for an answer, and the panel it was asked about.
+  const [ask, setAsk] = useState<{ row: number; panel: string | null; storedSku?: string } | null>(null);
 
-  // Nothing waits when the panel is gone (Cancel, Escape, Back, ...): no stale dialog on the next "New product".
-  if (!formOpen && discardFor !== null) setDiscardFor(null);
+  // Nothing waits when that panel is gone (Cancel, Escape, Back, ...): no stale dialog on the next one.
+  if (ask !== null && ask.panel !== openPanel) setAsk(null);
 
   /** Each committed change pushes a history entry (Back restores the previous state). */
   function commit(next: ProductQuery, replace = false) {
@@ -68,33 +70,33 @@ export function CatalogPage() {
     else navigate({ pathname: '/catalog/new', search: location.search });
   }
   function goEdit(id: number) {
-    // The row already being edited: no second history entry.
-    if (id !== editId) navigate({ pathname: `/catalog/${id}/edit`, search: location.search });
+    navigate({ pathname: `/catalog/${id}/edit`, search: location.search });
   }
   function openEdit(id: number) {
-    // Slice 024: a row click must not silently throw away what is typed in the New product panel.
-    const draft = formOpen ? draftRef.current?.() : undefined;
-    if (draft?.saving) return; // the create request is running: same as Cancel and Escape (004)
+    if (id === editId) return; // the row already being edited: nothing to ask, no second history entry
+    // Slices 024 and 025: a row click must not silently throw away what is typed in the open product panel.
+    const draft = draftRef.current?.();
+    if (draft?.saving) return; // a request is running: same as Cancel and Escape (004)
     if (draft?.dirty) {
-      setDiscardFor(id);
+      setAsk({ row: id, panel: openPanel, storedSku: draft.storedSku });
       return;
     }
     goEdit(id);
   }
   function keepEditing() {
-    const id = discardFor;
-    setDiscardFor(null);
+    const id = ask?.row;
+    setAsk(null);
     // RAC gives focus back to the opener when the dialog closes; the row is the fallback if the table was rebuilt.
-    if (id !== null) {
+    if (id !== undefined) {
       requestAnimationFrame(() => {
         if (!document.querySelector('[role="alertdialog"]')) document.querySelector<HTMLElement>(`[data-product-id="${id}"]`)?.focus();
       });
     }
   }
   function discard() {
-    const id = discardFor;
-    setDiscardFor(null);
-    if (id !== null) goEdit(id);
+    const id = ask?.row;
+    setAsk(null);
+    if (id !== undefined) goEdit(id);
   }
   /** Closing returns focus to the row that opened the panel; "+ New product" for the new panel or an unknown id. */
   function closeForm() {
@@ -173,15 +175,15 @@ export function CatalogPage() {
       </div>
       {formOpen && <ProductFormPanel onClose={closeForm} focusSignal={focusSku} draftRef={draftRef} />}
       <ConfirmDialog
-        isOpen={formOpen && discardFor !== null}
-        title="Discard the new product?"
-        text="What you typed has not been saved and will be lost."
+        isOpen={ask !== null && ask.panel === openPanel}
+        title={ask?.storedSku === undefined ? 'Discard the new product?' : `Discard your changes to ${ask.storedSku}?`}
+        text={`What you ${ask?.storedSku === undefined ? 'typed' : 'changed'} has not been saved and will be lost.`}
         cancelLabel="Keep editing"
         confirmLabel="Discard"
         onCancel={keepEditing}
         onConfirm={discard}
       />
-      {editMatch !== null && <ProductEditPanel key={editRaw} id={editId} onClose={closeForm} />}
+      {editMatch !== null && <ProductEditPanel key={editRaw} id={editId} onClose={closeForm} draftRef={draftRef} />}
     </div>
   );
 }

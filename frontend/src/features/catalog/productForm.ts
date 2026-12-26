@@ -75,10 +75,13 @@ export function defaultCategoryId(categories: readonly Category[]): number | nul
   return categories.some((c) => c.id === DEFAULT_CATEGORY_ID) ? DEFAULT_CATEGORY_ID : null;
 }
 
-/** What the New product panel tells the page at the moment of a row click (slice 024). */
+/** What the open product panel tells the page at the moment of a row click (slices 024 and 025). */
 export interface DraftState {
   dirty: boolean;
+  /** A save or a status change is running. */
   saving: boolean;
+  /** Edit product only: the SKU as stored, which the question quotes. */
+  storedSku?: string;
 }
 
 /**
@@ -105,4 +108,9 @@ export function changedFields(values: Pick<FormValues, 'sku' | 'name' | 'categor
   if (trimmedName(values.name) !== stored.name) body.name = trimmedName(values.name);
   if (values.categoryId !== null && values.categoryId !== stored.category.id) body.category_id = values.categoryId;
   return body;
+}
+
+/** "Unsaved changes" of the Edit product panel: one rule for enabling Save (005 AC12) and for asking (025). */
+export function hasProductChanges(values: Pick<FormValues, 'sku' | 'name' | 'categoryId'>, stored: Product): boolean {
+  return Object.keys(changedFields(values, stored)).length > 0;
 }
