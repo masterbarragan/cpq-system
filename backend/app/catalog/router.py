@@ -17,9 +17,11 @@ from app.catalog.rules import (
     duplicate_price_book_message,
     duplicate_price_message,
     duplicate_sku_message,
+    inactive_product_message,
     price_book_not_found_message,
     price_book_validity,
     price_not_found_message,
+    price_state_message,
     product_not_found_message,
     product_state_message,
 )
@@ -918,3 +920,94 @@ def update_price(
     except service.PriceNotFoundError:
         raise _price_not_found(price_id, price_book_id) from None
     return PriceOut.model_validate(price)
+
+
+def _set_price_active(
+    session: Session, price_book_id: int, price_id: int, active: bool
+) -> PriceOut:
+    try:
+        price = service.set_price_active(session, price_book_id, price_id, active)
+    except service.PriceBookNotFoundError:
+        raise _price_book_not_found(price_book_id) from None
+    except service.PriceNotFoundError:
+        raise _price_not_found(price_id, price_book_id) from None
+    except service.PriceStateError as exc:
+        raise HTTPException(
+            status_code=409, detail=price_state_message(exc.sku, exc.currency, exc.state)
+        ) from None
+    except service.InactiveProductError as exc:
+        raise HTTPException(status_code=409, detail=inactive_product_message(exc.sku)) from None
+    return PriceOut.model_validate(price)
+
+
+_EXAMPLE_DEACTIVATED_PRICE = {
+    **_EXAMPLE_CHANGED_PRICE,
+    "list_price": "1250.0000",
+    "is_active": False,
+    "updated_at": "2026-12-17T12:30:00Z",
+    "deactivated_at": "2026-12-17T12:30:00Z",
+}
+
+_EXAMPLE_REACTIVATED_PRICE = {
+    **_EXAMPLE_DEACTIVATED_PRICE,
+    "is_active": True,
+    "updated_at": "2026-12-17T12:45:00Z",
+    "deactivated_at": None,
+}
+
+
+@price_books_router.post(
+    "/{book_id}/prices/{price_id}/deactivate",
+    response_model=PriceOut,
+    responses={
+        200: {"content": {"application/json": {"example": _EXAMPLE_DEACTIVATED_PRICE}}},
+        404: _PRICE_NOT_FOUND,
+        409: {
+            "model": MessageResponse,
+            "description": "The price is already inactive; nothing is written.",
+            "content": {
+                "application/json": {
+                    "example": {"detail": price_state_message("SRV-R740-01", "USD", "inactive")}
+                }
+            },
+        },
+    },
+)
+def deactivate_price(
+    price_book_id: Annotated[int, Path(alias="book_id")], price_id: int, session: SessionDep
+) -> PriceOut:
+    """Soft delete: the row and its list price stay; there is no hard delete."""
+    return _set_price_active(session, price_book_id, price_id, False)
+
+
+@price_books_router.post(
+    "/{book_id}/prices/{price_id}/reactivate",
+    response_model=PriceOut,
+    responses={
+        200: {"content": {"application/json": {"example": _EXAMPLE_REACTIVATED_PRICE}}},
+        404: _PRICE_NOT_FOUND,
+        409: {
+            "model": MessageResponse,
+            "description": "The price is already active, or its product is inactive (checked in "
+            "that order); nothing is written.",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "already_active": {
+                            "value": {
+                                "detail": price_state_message("CAB-CAT6A-50", "USD", "active")
+                            }
+                        },
+                        "inactive_product": {
+                            "value": {"detail": inactive_product_message("SRV-EDGE-02")}
+                        },
+                    }
+                }
+            },
+        },
+    },
+)
+def reactivate_price(
+    price_book_id: Annotated[int, Path(alias="book_id")], price_id: int, session: SessionDep
+) -> PriceOut:
+    return _set_price_active(session, price_book_id, price_id, True)

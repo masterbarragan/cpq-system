@@ -6,10 +6,10 @@ import { categoriesKey, useCategories } from '../../api/categories';
 import { useSetProductActive, useUpdateProduct, type Product } from '../../api/products';
 import { SubmitError } from '../../api/request';
 import { StatusBadge } from '../../components/Badge';
-import { Button } from '../../components/Button';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { FormPanel } from '../../components/form/FormPanel';
 import { NameField } from '../../components/form/NameField';
+import { StatusFormActions } from '../../components/form/StatusFormActions';
 import { f } from '../../components/form/formStyles';
 import { useDeferredBlur } from '../../components/form/useDeferredBlur';
 import { useFailureFocus } from '../../components/form/useFailureFocus';
@@ -34,8 +34,6 @@ import {
 const s = stylex.create({
   statusRow: { display: 'flex', alignItems: 'center', gap: space.s8 },
   statusLabel: { fontSize: type.small, fontWeight: type.wBold, color: color.text },
-  actions: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: space.s8 },
-  group: { display: 'flex', flexWrap: 'wrap', gap: space.s8 },
 });
 
 interface Props {
@@ -341,26 +339,16 @@ export function ProductEditForm({ product, onClose, draftRef }: Props) {
           <StatusBadge active={product.is_active} />
         </div>
 
-        <div data-testid="form-actions" {...stylex.props(s.actions)}>
-          <Button
-            ref={toggleRef}
-            variant="secondary"
-            size="field"
-            data-testid={product.is_active ? 'deactivate' : 'reactivate'}
-            isDisabled={pending}
-            onPress={product.is_active ? () => setConfirming(true) : changeStatus}
-          >
-            {product.is_active ? 'Deactivate' : 'Reactivate'}
-          </Button>
-          <div data-testid="form-actions-main" {...stylex.props(s.group)}>
-            <Button variant="secondary" size="field" data-testid="form-cancel" isDisabled={pending} onPress={onClose}>
-              Cancel
-            </Button>
-            <Button ref={saveRef} variant="primary" size="field" type="submit" data-testid="form-save" isDisabled={pending || unchanged}>
-              Save
-            </Button>
-          </div>
-        </div>
+        <StatusFormActions
+          active={product.is_active}
+          pending={pending}
+          saveDisabled={pending || unchanged}
+          statusRef={toggleRef}
+          saveRef={saveRef}
+          onDeactivate={() => setConfirming(true)}
+          onReactivate={changeStatus}
+          onCancel={onClose}
+        />
       </Form>
       <ProductHistory productId={product.id} />
     </FormPanel>

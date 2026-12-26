@@ -127,6 +127,16 @@ def price_not_found_message(price_id: int, price_book_id: int) -> str:
     return f"Price {price_id} not found in price book {price_book_id}"
 
 
+def price_state_message(sku: str, currency: str, state: str) -> str:
+    """`state` is "active" or "inactive": the state the price is already in."""
+    return f"Price for {sku} in {currency} is already {state}"
+
+
+def inactive_product_message(sku: str) -> str:
+    """Refusal to reactivate a price of an inactive product (slice 020)."""
+    return f"Product {sku} is inactive"
+
+
 def duplicate_price_message(sku: str, currency: str, is_active: bool) -> str:
     """`is_active` is the state of the price that already exists."""
     if is_active:

@@ -131,14 +131,14 @@ export function usePrice(bookId: number, priceId: number | null) {
   });
 }
 
-/** Changes the list price (the only editable field); `listPrice` is the typed decimal text. */
-export function useUpdatePrice(bookId: number, priceId: number) {
+/** After a write of one price: the answer goes into the panel and the row, then everything is read again. */
+function usePriceWrite(bookId: number, priceId: number) {
   const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (listPrice: string) => sendJson<Price>('PATCH', `/api/price-books/${bookId}/prices/${priceId}`, { list_price: listPrice }),
-    networkMode: 'always',
+  return {
+    // Offline must reach the "not reachable" banner, not pause the mutation and leave the form locked.
+    networkMode: 'always' as const,
     // Awaited before the form's own callback: the field shows the stored value as soon as its draft is dropped.
-    onSuccess: async (price) => {
+    onSuccess: async (price: Price) => {
       // A read still in flight may predate the write and would put the old value back.
       const listKey = pricesKey(bookId);
       await Promise.all([priceKey(bookId, priceId), listKey].map((queryKey) => queryClient.cancelQueries({ queryKey })));
@@ -146,10 +146,30 @@ export function useUpdatePrice(bookId: number, priceId: number) {
       // The row is right even if the re-read below fails.
       queryClient.setQueryData<PriceList>(listKey, (list) => list && { ...list, items: list.items.map((p) => (p.id === price.id ? price : p)) });
     },
-    onSettled: (_price, error) => {
+    onSettled: (_price: Price | undefined, error: Error | null) => {
       // After a 404 the form stays up with its message; reading again would swap it for "not found".
       if (error instanceof ApiError && error.status === 404) return;
       void queryClient.cancelQueries({ queryKey: priceBooksKey }).then(() => queryClient.invalidateQueries({ queryKey: priceBooksKey }));
     },
+  };
+}
+
+/** Changes the list price (the only editable field); `listPrice` is the typed decimal text. */
+export function useUpdatePrice(bookId: number, priceId: number) {
+  return useMutation({
+    mutationFn: (listPrice: string) => sendJson<Price>('PATCH', `/api/price-books/${bookId}/prices/${priceId}`, { list_price: listPrice }),
+    ...usePriceWrite(bookId, priceId),
+  });
+}
+
+/**
+ * Deactivate (`false`) / reactivate (`true`), slice 020: a POST without a body that answers the price. A 409 (wrong
+ * state, inactive product) reads the price again, so the panel shows its current state.
+ */
+export function useSetPriceActive(bookId: number, priceId: number) {
+  return useMutation({
+    mutationFn: (active: boolean) =>
+      sendJson<Price>('POST', `/api/price-books/${bookId}/prices/${priceId}/${active ? 'reactivate' : 'deactivate'}`),
+    ...usePriceWrite(bookId, priceId),
   });
 }

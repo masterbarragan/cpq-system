@@ -3,7 +3,8 @@ id: 020
 type: story
 epic: Price books
 title: Deactivate and reactivate a price (soft delete)
-status: spec-approved
+status: committed
+approved_on: 2026-12-26
 jira: PLAY-98
 jira_epic: PLAY-91
 depends_on: [001, 002, 014, 015, 017, 019]
@@ -113,7 +114,7 @@ App: http://localhost:5173/price-books/1 · API docs: http://localhost:8000/docs
 | S10 | AC11 | U5 | `SELECT is_active, deactivated_at FROM price_book_entries WHERE id = 11;` | `1|` (NULL) |
 | S11 | AC11 | U7 | `SELECT is_active FROM price_book_entries WHERE id = 4;` | `0` |
 | S12 | AC12 | U8 | `SELECT list_price, is_active FROM price_book_entries WHERE id = 7;` | `499.0000|1` (unsaved edit not stored; status back to active) |
-| S13 | AC8, AC13 | U1, U10 | `SELECT COUNT(*) FROM price_book_entries WHERE is_active = 0;` | `1` before U4 (only seed price 11; opening the dialog writes nothing) |
+| S13 | AC8 | U1 | `SELECT COUNT(*) FROM price_book_entries WHERE is_active = 0;` | `1` (only seed price 11; opening the dialog writes nothing) |
 
 ### UI
 Run `uv run python -m app.seed --reset` first.
@@ -129,8 +130,10 @@ Run `uv run python -m app.seed --reset` first.
 | U7 | AC11, AC4 | Open `/price-books/1/prices/4/edit` (`SRV-EDGE-02`, EUR), "Deactivate" + confirm, then "Reactivate" | First banner "Price for SRV-EDGE-02 in EUR deactivated"; then error banner "Product SRV-EDGE-02 is inactive"; panel shows "Inactive" with "Reactivate" |
 | U8 | AC12 | Open `/price-books/1/prices/7/edit` (`SUP-PRM-1Y`), type `450` without saving, "Deactivate" + confirm, then "Reactivate", then "Cancel" | After deactivating, the field still shows `450` and "Save" is still enabled; the row keeps `499.00 USD` (nothing saved) |
 | U9 | AC11 | Open `/price-books/1/prices/3/edit` (`NET-SW48-POE`, Active). In Swagger call `POST /api/price-books/1/prices/3/deactivate`. Back in the app (no reload) click "Deactivate" and confirm | Error banner "Price for NET-SW48-POE in USD is already inactive"; panel refreshes to "Inactive" with "Reactivate" |
-| U10 | AC13 | Open the dialog, run **axe DevTools** in the 4 theme/density combinations (automated: `vitest-axe`) | 0 violations |
+| U10 | AC13 | Open `/price-books/1/prices/2/edit` (`LIC-VPN-100`, still active), click "Deactivate" to open the dialog, run **axe DevTools** in the 4 theme/density combinations (automated: `vitest-axe`) | 0 violations |
 | U11 | AC6 | On `/price-books/1` look at every row; right-click a row | No delete or status control in the table; the only status action is the panel's Deactivate / Reactivate |
+| U12 | AC10, AC11 | DevTools › Network › "3G": open `/price-books/1/prices/9/edit` (`SW-ERP-ENT`), "Deactivate" + confirm, and while it runs press "+ Add price", another row and Escape | Nothing switches or closes until it ends; exactly one `POST`; then the "deactivated" banner. Turn throttling off |
+| U13 | AC9 | On `/price-books/1` open the `UPS-3KVA-RM` row, click "Deactivate", press the browser's Back button | The dialog and the panel close, the page is not dimmed and can be used; no request was sent; the row is still "Active" |
 
 ## Definition of Done
 - [ ] Migration + API + UI implemented, matching the contract

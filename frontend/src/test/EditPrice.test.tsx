@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { axe } from 'vitest-axe';
@@ -451,6 +451,18 @@ describe('errors in the form (AC9)', () => {
     expect(panel()).not.toBeNull();
     expect(priceInput()).toHaveValue('3');
     await waitFor(() => expect(save()).toBeEnabled());
+  });
+
+  it('after a 404 nothing is read again, so the typed text and the message stay', async () => {
+    const api = mockApi({ onPatch: () => textDetail(404, 'Price 5 not found in price book 1') });
+    const user = userEvent.setup();
+    await direct();
+    await retype(user, '3');
+    const reads = api.gets.length;
+    await user.click(save());
+    await screen.findByTestId('error-banner');
+    await act(() => new Promise((r) => setTimeout(r, 30)));
+    expect(api.gets).toHaveLength(reads);
   });
 });
 

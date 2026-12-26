@@ -530,6 +530,22 @@ class DuplicatePriceError(Exception):
         self.is_active = is_active
 
 
+class PriceStateError(Exception):
+    """The price is already in the requested `state` ("active" or "inactive")."""
+
+    def __init__(self, sku: str, currency: str, state: str) -> None:
+        super().__init__(sku, currency, state)
+        self.sku = sku
+        self.currency = currency
+        self.state = state
+
+
+class InactiveProductError(Exception):
+    def __init__(self, sku: str) -> None:
+        super().__init__(sku)
+        self.sku = sku
+
+
 def get_price(session: Session, price_book_id: int, price_id: int) -> PriceBookEntry:
     get_price_book(session, price_book_id)
     price = None
@@ -553,6 +569,36 @@ def update_price(
     price.list_price = data.list_price
     price.updated_at = utcnow()
     session.commit()
+    return price
+
+
+def set_price_active(
+    session: Session, price_book_id: int, price_id: int, active: bool
+) -> PriceBookEntry:
+    """Deactivate / reactivate, whatever the state of the book. An inactive product's price can
+    be deactivated but not reactivated. `list_price` is never written. The UPDATE repeats the
+    state check, so of two simultaneous requests only one succeeds and the other gets the
+    wrong-state error. The product check is not repeated there: an active price of a product
+    deactivated meanwhile is a valid state (deactivating a product leaves its prices alone)."""
+    price = get_price(session, price_book_id, price_id)
+    wrong_state = PriceStateError(
+        price.product.sku, price.currency, "active" if active else "inactive"
+    )
+    if price.is_active == active:
+        raise wrong_state
+    if active and not price.product.is_active:
+        raise InactiveProductError(price.product.sku)
+    now = utcnow()
+    result = session.execute(
+        update(PriceBookEntry)
+        .where(PriceBookEntry.id == price_id, PriceBookEntry.is_active.is_(not active))
+        .values(is_active=active, updated_at=now, deactivated_at=None if active else now)
+    )
+    if result.rowcount == 0:
+        session.rollback()
+        raise wrong_state
+    session.commit()
+    session.refresh(price)
     return price
 
 
