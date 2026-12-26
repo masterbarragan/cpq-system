@@ -5,7 +5,7 @@ import { fieldsNeedFixing } from './serverIssues';
 import { f } from './formStyles';
 
 interface Props {
-  /** `product-form`, `category-form`: also the prefix of the title test id. */
+  /** `product-form`, `category-form`, `price-form`: also the prefix of the title test id. */
   testId: string;
   title: string;
   /** Success text for the always-mounted status region. */
@@ -23,7 +23,7 @@ interface Props {
 }
 
 /**
- * Side-panel shell shared by the product, category and price book forms (slice 004, 007; the product edit form of 005 builds
+ * Side-panel shell shared by the product, category, price book and price forms (slice 004, 007; the product edit form of 005 builds
  * on it): title, one always-mounted live region for the success message, the error banner, Escape to close.
  */
 export function FormPanel({ testId, title, saved, errorCount, showCount, formError, pending, onClose, onPointerDownCapture, children }: Props) {

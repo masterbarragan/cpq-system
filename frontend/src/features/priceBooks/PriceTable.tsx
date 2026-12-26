@@ -3,6 +3,7 @@ import { useRef } from 'react';
 import { Cell, Column, Row, Table, TableBody, TableHeader } from 'react-aria-components';
 import type { Price } from '../../api/priceBooks';
 import { StatusBadge } from '../../components/Badge';
+import { Button } from '../../components/Button';
 import { Money } from '../../components/Money';
 import { StateBlock } from '../../components/StateBlock';
 import { useStaticAscending } from '../../components/useStaticAscending';
@@ -13,8 +14,9 @@ import { rowMarker, t } from '../catalog/tableStyles';
 
 const s = stylex.create({
   arrow: { marginInlineStart: space.s4, color: color.accentText },
-  product: { display: 'flex', minWidth: 0 },
-  name: { overflow: 'hidden', textOverflow: 'ellipsis' },
+  // Wraps: beside the open panel the note moves under the name instead of squeezing it away.
+  product: { display: 'flex', flexWrap: 'wrap', minWidth: 0 },
+  name: { maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' },
   inactive: { flexShrink: 0, whiteSpace: 'pre', color: color.textMuted, fontWeight: type.wRegular },
   // Not clipped: the focus ring of a precision trigger reaches past a compact row.
   price: { textAlign: 'right', fontSize: density.cellSize, overflow: 'visible' },
@@ -33,10 +35,12 @@ interface Props {
   prices: readonly Price[];
   /** Decimals per currency code, from `GET /api/currencies`. */
   minorUnits: ReadonlyMap<string, number>;
+  /** The empty state's "+ Add price" (slice 018). */
+  onAddPrice: () => void;
 }
 
 /** The prices of one book (style guide 4.3), in the API's order (SKU, then currency): no sorting, no row action. */
-export function PriceTable({ prices, minorUnits }: Props) {
+export function PriceTable({ prices, minorUnits, onAddPrice }: Props) {
   const tableRef = useRef<HTMLTableElement>(null);
   useStaticAscending(tableRef, 'price-col-sku');
   return (
@@ -64,7 +68,13 @@ export function PriceTable({ prices, minorUnits }: Props) {
       <TableBody
         items={prices}
         dependencies={[minorUnits]}
-        renderEmptyState={() => <StateBlock data-testid="empty-state" title="No prices yet" text="Prices you add to this price book will appear here." />}
+        renderEmptyState={() => (
+          <StateBlock data-testid="empty-state" title="No prices yet" text="Prices you add to this price book will appear here.">
+            <Button variant="primary" data-testid="empty-add-price" onPress={onAddPrice}>
+              + Add price
+            </Button>
+          </StateBlock>
+        )}
       >
         {(p) => (
           <Row id={p.id} data-testid={`price-row-${p.id}`} {...stylex.props(rowMarker, t.tr, ui.focusRingInset)}>

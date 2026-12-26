@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
-import { useEffect, useMemo, useRef } from 'react';
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation, useMatch, useNavigate, useParams } from 'react-router-dom';
 import { useCurrencies } from '../../api/currencies';
 import { usePriceBook, usePrices } from '../../api/priceBooks';
 import { ApiError } from '../../api/request';
@@ -14,6 +14,7 @@ import { hasHiddenPrecision } from '../../lib/money';
 import { LoadingTable } from '../catalog/LoadingTable';
 import { pg } from '../catalog/pageStyles';
 import { priceCount } from './priceCount';
+import { PriceForm } from './PriceForm';
 import { VALIDITY_LABEL } from './PriceBookTable';
 import { PRICE_SKELETON, PriceTable } from './PriceTable';
 
@@ -46,7 +47,11 @@ function parsePriceBookId(raw: string | undefined): number | null {
 
 const isNotFound = (error: unknown) => error instanceof ApiError && error.status === 404;
 
-/** One price book and its prices (slice 017). Money is shown only once the currencies' decimals are known. */
+/**
+ * One price book and its prices (slice 017), with the "Add price" panel (slice 018). The panel is a route
+ * (/price-books/:id/prices/new) but this page stays mounted, so the table is never remounted when it opens or closes.
+ * Money is shown only once the currencies' decimals are known.
+ */
 export function PriceBookPage() {
   const navigate = useNavigate();
   const id = parsePriceBookId(useParams().id);
@@ -66,6 +71,19 @@ export function PriceBookPage() {
   }) ?? false);
   const header = notFound ? undefined : book.data;
 
+  // The panel needs a book that exists: an unknown or invalid id on the /prices/new route only says "not found".
+  const formOpen = useMatch(`${LIST_URL}/:id/prices/new`) !== null;
+  const addButton = useRef<HTMLButtonElement>(null);
+  const [focusProduct, setFocusProduct] = useState(0);
+  function openForm() {
+    if (formOpen) setFocusProduct((n) => n + 1);
+    else navigate(`${LIST_URL}/${id}/prices/new`);
+  }
+  function closeForm() {
+    navigate(`${LIST_URL}/${id}`);
+    addButton.current?.focus();
+  }
+
   // The row that opened this page is gone, and its focus with it: move it to the title (again once the name replaces
   // the loading title). Not on a direct load, and never away from something the user has focused meanwhile.
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -76,63 +94,75 @@ export function PriceBookPage() {
   }, [openedInApp, named]);
 
   return (
-    <Panel labelledBy="price-book-title" testId="price-book-page">
-      <Link to={LIST_URL} data-testid="back-to-price-books" {...stylex.props(s.back, ui.focusRing)}>
-        ← Price books
-      </Link>
-      {header === undefined ? (
-        <h1 ref={titleRef} tabIndex={-1} id="price-book-title" data-testid="price-book-title" {...stylex.props(ui.srOnly)}>
-          Price book
-        </h1>
-      ) : (
-        <div data-testid="price-book-head" {...stylex.props(pg.head)}>
-          <h1 ref={titleRef} tabIndex={-1} id="price-book-title" data-testid="price-book-title" {...stylex.props(pg.h1, s.title, ui.focusRing)}>
-            {header.name}
-          </h1>
-          <span data-testid="price-book-status">
-            <StatusBadge active={header.is_active} />
-          </span>
-          <span data-testid="validity-line" {...stylex.props(s.validity)}>
-            Valid {header.valid_from} → {header.valid_to ?? 'open-ended'} · {VALIDITY_LABEL[header.validity]}
-          </span>
-          {prices.data !== undefined && (
-            <span data-testid="price-count" {...stylex.props(pg.count)}>
-              {priceCount(prices.data.total)}
-            </span>
+    <div data-testid="price-book-layout" {...stylex.props(pg.layout)}>
+      <div data-testid="price-book-table-column" {...stylex.props(pg.tableCol)}>
+        <Panel labelledBy="price-book-title" testId="price-book-page">
+          <Link to={LIST_URL} data-testid="back-to-price-books" {...stylex.props(s.back, ui.focusRing)}>
+            ← Price books
+          </Link>
+          {header === undefined ? (
+            <h1 ref={titleRef} tabIndex={-1} id="price-book-title" data-testid="price-book-title" {...stylex.props(ui.srOnly)}>
+              Price book
+            </h1>
+          ) : (
+            <div data-testid="price-book-head" {...stylex.props(pg.head)}>
+              <h1 ref={titleRef} tabIndex={-1} id="price-book-title" data-testid="price-book-title" {...stylex.props(pg.h1, s.title, ui.focusRing)}>
+                {header.name}
+              </h1>
+              <span data-testid="price-book-status">
+                <StatusBadge active={header.is_active} />
+              </span>
+              <span data-testid="validity-line" {...stylex.props(s.validity)}>
+                Valid {header.valid_from} → {header.valid_to ?? 'open-ended'} · {VALIDITY_LABEL[header.validity]}
+              </span>
+              {prices.data !== undefined && (
+                <span data-testid="price-count" {...stylex.props(pg.count)}>
+                  {priceCount(prices.data.total)}
+                </span>
+              )}
+              <div data-testid="price-book-toolbar" {...stylex.props(pg.bar)}>
+                <Button ref={addButton} variant="primary" data-testid="add-price" onPress={openForm}>
+                  + Add price
+                </Button>
+              </div>
+            </div>
           )}
-        </div>
-      )}
-      {notFound ? (
-        <StateBlock data-testid="not-found" title="Price book not found" text="It may have been mistyped in the address.">
-          <Button variant="secondary" data-testid="not-found-back" onPress={() => navigate(LIST_URL)}>
-            Back to price books
-          </Button>
-        </StateBlock>
-      ) : failed !== undefined ? (
-        <StateBlock
-          role="alert"
-          data-testid="error-state"
-          tone="error"
-          glyph="!"
-          title="Could not load prices"
-          text={failed.error instanceof Error ? failed.error.message : 'Something went wrong.'}
-        >
-          <Button variant="secondary" data-testid="retry" onPress={() => missing.filter((q) => q.isError).forEach((q) => void q.refetch())}>
-            Retry
-          </Button>
-        </StateBlock>
-      ) : !ready || prices.data === undefined ? (
-        <LoadingTable label="Loading prices" columns={PRICE_SKELETON} />
-      ) : (
-        <>
-          {hasMarker && (
-            <p data-testid="precision-hint" {...stylex.props(s.hint)}>
-              Dotted underline: hover or focus for the exact value
-            </p>
+          {notFound ? (
+            <StateBlock data-testid="not-found" title="Price book not found" text="It may have been mistyped in the address.">
+              <Button variant="secondary" data-testid="not-found-back" onPress={() => navigate(LIST_URL)}>
+                Back to price books
+              </Button>
+            </StateBlock>
+          ) : failed !== undefined ? (
+            <StateBlock
+              role="alert"
+              data-testid="error-state"
+              tone="error"
+              glyph="!"
+              title="Could not load prices"
+              text={failed.error instanceof Error ? failed.error.message : 'Something went wrong.'}
+            >
+              <Button variant="secondary" data-testid="retry" onPress={() => missing.filter((q) => q.isError).forEach((q) => void q.refetch())}>
+                Retry
+              </Button>
+            </StateBlock>
+          ) : !ready || prices.data === undefined ? (
+            <LoadingTable label="Loading prices" columns={PRICE_SKELETON} />
+          ) : (
+            <>
+              {hasMarker && (
+                <p data-testid="precision-hint" {...stylex.props(s.hint)}>
+                  Dotted underline: hover or focus for the exact value
+                </p>
+              )}
+              <PriceTable prices={prices.data.items} minorUnits={minorUnits} onAddPrice={openForm} />
+            </>
           )}
-          <PriceTable prices={prices.data.items} minorUnits={minorUnits} />
-        </>
+        </Panel>
+      </div>
+      {formOpen && id !== null && header !== undefined && (
+        <PriceForm key={id} bookId={id} onClose={closeForm} focusSignal={focusProduct} />
       )}
-    </Panel>
+    </div>
   );
 }

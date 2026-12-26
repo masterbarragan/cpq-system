@@ -2,6 +2,8 @@ from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
+from fastapi.exceptions import RequestValidationError
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from app.catalog import service
@@ -13,9 +15,11 @@ from app.catalog.rules import (
     category_state_message,
     duplicate_category_message,
     duplicate_price_book_message,
+    duplicate_price_message,
     duplicate_sku_message,
     price_book_not_found_message,
     price_book_validity,
+    price_not_found_message,
     product_not_found_message,
     product_state_message,
 )
@@ -31,6 +35,7 @@ from app.catalog.schemas import (
     PriceBookCreate,
     PriceBookList,
     PriceBookOut,
+    PriceCreateBody,
     PriceList,
     PriceOut,
     ProductChangeList,
@@ -720,3 +725,129 @@ def create_price_book(
         ) from None
     response.headers["Location"] = f"/api/price-books/{book.id}"
     return _price_book_out(book, 0, service.utc_today())  # a new book has no prices
+
+
+_EXAMPLE_NEW_PRICE = {
+    "id": 21,
+    "price_book_id": 1,
+    "product": {
+        "id": 5,
+        "sku": "SRV-R740-01",
+        "name": "Rack Server R740, 2x Xeon Silver, 128 GB",
+        "is_active": True,
+    },
+    "currency": "GBP",
+    "list_price": "1050.5000",
+    "is_active": True,
+    "created_at": "2026-12-17T10:00:00Z",
+    "updated_at": "2026-12-17T10:00:00Z",
+    "deactivated_at": None,
+}
+
+
+@price_books_router.post(
+    "/{book_id}/prices",
+    response_model=PriceOut,
+    status_code=201,
+    responses={
+        201: {"content": {"application/json": {"example": _EXAMPLE_NEW_PRICE}}},
+        404: _PRICE_BOOK_NOT_FOUND,
+        409: {
+            "model": ErrorResponse,
+            "description": "The book already has a price, active or inactive, for this product "
+            "and currency.",
+            "content": {
+                "application/json": {
+                    "example": {
+                        "detail": [
+                            {
+                                "loc": ["body", "product_id"],
+                                "msg": duplicate_price_message("SRV-R740-01", "USD", True),
+                                "type": "duplicate",
+                            }
+                        ]
+                    }
+                }
+            },
+        },
+        422: {
+            "model": ErrorResponse,
+            "description": "Validation errors, one item per field (all returned together): "
+            '"Unknown product", "Product is inactive", "Unsupported currency", "Price is '
+            'required", "Price must be a string, e.g. \\"1249.99\\"", "Price cannot be '
+            'negative", "Enter a number, e.g. 1249.99", "At most 4 decimal places", "At most 14 '
+            'digits before the decimal point", a missing field or an unknown field.',
+            "content": {
+                "application/json": {
+                    "example": {
+                        "detail": [
+                            {
+                                "loc": ["body", "list_price"],
+                                "msg": "At most 4 decimal places",
+                                "type": "value_error",
+                            }
+                        ]
+                    }
+                }
+            },
+        },
+    },
+)
+def create_price(
+    price_book_id: Annotated[int, Path(alias="book_id")],
+    payload: PriceCreateBody,
+    session: SessionDep,
+    response: Response,
+) -> PriceOut:
+    """Add a product's list price in one currency to a price book. The body is checked first,
+    then the book, then whether the price already exists."""
+    try:
+        data = service.validate_price_create(session, payload)
+    except ValidationError as exc:
+        raise RequestValidationError(
+            [{**error, "loc": ("body", *error["loc"])} for error in exc.errors()]
+        ) from None
+    try:
+        price = service.create_price(session, price_book_id, data)
+    except service.PriceBookNotFoundError:
+        raise _price_book_not_found(price_book_id) from None
+    except service.DuplicatePriceError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=[
+                {
+                    "loc": ["body", "product_id"],
+                    "msg": duplicate_price_message(exc.sku, exc.currency, exc.is_active),
+                    "type": "duplicate",
+                }
+            ],
+        ) from None
+    response.headers["Location"] = f"/api/price-books/{price_book_id}/prices/{price.id}"
+    return PriceOut.model_validate(price)
+
+
+@price_books_router.get(
+    "/{book_id}/prices/{price_id}",
+    response_model=PriceOut,
+    responses={
+        200: {"content": {"application/json": {"example": _EXAMPLE_NEW_PRICE}}},
+        404: {
+            "model": MessageResponse,
+            "description": "No such price book, or no price with this id in it.",
+            "content": {
+                "application/json": {"example": {"detail": "Price 99 not found in price book 1"}}
+            },
+        },
+    },
+)
+def get_price(
+    price_book_id: Annotated[int, Path(alias="book_id")], price_id: int, session: SessionDep
+) -> PriceOut:
+    try:
+        return PriceOut.model_validate(service.get_price(session, price_book_id, price_id))
+    except service.PriceBookNotFoundError:
+        raise _price_book_not_found(price_book_id) from None
+    except service.PriceNotFoundError:
+        raise HTTPException(
+            status_code=404, detail=price_not_found_message(price_id, price_book_id)
+        ) from None

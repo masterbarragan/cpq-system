@@ -242,7 +242,7 @@ def test_reading_writes_nothing(seeded: TestClient, session: Session) -> None:
 
 
 def test_no_write_endpoints(seeded: TestClient) -> None:
-    assert seeded.post("/api/price-books/1/prices", json={}).status_code == 405
+    assert seeded.delete("/api/price-books/1/prices").status_code == 405  # POST: slice 018
     assert seeded.post("/api/currencies", json={}).status_code == 405
 
 

@@ -114,3 +114,24 @@ def parse_iso_date(value: object) -> date | None:
 
 def duplicate_price_book_message(name: str) -> str:
     return f"Price book {name} already exists"
+
+
+# --- Prices (slice 018) ---
+
+UNKNOWN_PRODUCT_MESSAGE = "Unknown product"
+INACTIVE_PRODUCT_MESSAGE = "Product is inactive"
+UNSUPPORTED_CURRENCY_MESSAGE = "Unsupported currency"
+
+
+def price_not_found_message(price_id: int, price_book_id: int) -> str:
+    return f"Price {price_id} not found in price book {price_book_id}"
+
+
+def duplicate_price_message(sku: str, currency: str, is_active: bool) -> str:
+    """`is_active` is the state of the price that already exists."""
+    if is_active:
+        return f"{sku} already has a price in {currency} in this price book"
+    return (
+        f"{sku} already has an inactive price in {currency} in this price book. "
+        "Reactivate it instead."
+    )

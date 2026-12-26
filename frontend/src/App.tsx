@@ -43,7 +43,10 @@ export function App({ client }: { client?: QueryClient }) {
               <Route path="new" element={null} />
             </Route>
             {/* The static "new" segment above outranks ":id". */}
-            <Route path="price-books/:id" element={<PriceBookPage />} />
+            <Route path="price-books/:id" element={<PriceBookPage />}>
+              <Route index element={null} />
+              <Route path="prices/new" element={null} />
+            </Route>
             <Route
               path="pricing"
               element={<PlaceholderPage testId="pricing-page" title="Pricing" sentence="Price calculation arrives in a later release." />}

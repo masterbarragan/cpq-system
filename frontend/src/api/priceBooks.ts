@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { getJson, sendJson } from './request';
+import { ApiError, getJson, sendJson } from './request';
 
 /** Computed by the API from today's UTC date; never derived in the browser. */
 export type PriceBookValidity = 'current' | 'upcoming' | 'expired';
@@ -91,6 +91,27 @@ export function useCreatePriceBook() {
     networkMode: 'always',
     onSettled: () => {
       // A first load still in flight may predate the write, and invalidating alone would reuse it: cancel it first.
+      void queryClient.cancelQueries({ queryKey: priceBooksKey }).then(() => queryClient.invalidateQueries({ queryKey: priceBooksKey }));
+    },
+  });
+}
+
+/** `POST /api/price-books/{id}/prices` body; `list_price` is the typed decimal text. */
+export interface PriceInput {
+  product_id: number;
+  currency: string;
+  list_price: string;
+}
+
+/** Adds a price to a book. The book's prices, the book and the list (`price_count`) are read again. */
+export function useAddPrice(bookId: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: PriceInput) => sendJson<Price>('POST', `/api/price-books/${bookId}/prices`, input),
+    networkMode: 'always',
+    onSettled: (_price, error) => {
+      // After a 404 the form stays up with its message; reading the book again would swap the page for "not found".
+      if (error instanceof ApiError && error.status === 404) return;
       void queryClient.cancelQueries({ queryKey: priceBooksKey }).then(() => queryClient.invalidateQueries({ queryKey: priceBooksKey }));
     },
   });

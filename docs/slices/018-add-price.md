@@ -3,7 +3,8 @@ id: 018
 type: story
 epic: Price books
 title: Add a price to a price book
-status: spec-approved
+status: committed
+approved_on: 2026-12-26
 jira: PLAY-96
 jira_epic: PLAY-91
 depends_on: [001, 002, 014, 015, 017]
@@ -86,7 +87,7 @@ None (tables from 017). `created_at` = `updated_at` = now (UTC). Uniqueness via 
 | duplicate | 409 | `{"detail":[{"loc":["body","product_id"],"msg":"SRV-R740-01 already has a price in USD in this price book","type":"duplicate"}]}` |
 | unknown book | 404 | `{"detail":"Price book 99 not found"}` |
 
-- `extra="forbid"`. `list_price` uses spike 014's types from `backend/app/schemas_money.py`: `PriceIn` in the request (a `BeforeValidator` `parse_price`: string only, the AC3 order and messages, regex with `[0-9]` never `\d`, quantised to 4 decimals without rounding because more than 4 decimals is rejected, never `-0`) and `MoneyOut` in every response. Errors are raised as `PydanticCustomError("value_error", "<message>")`, so `type` is `"value_error"` and `msg` is the message exactly, with no "Value error, " prefix; the item keys are `type`, `loc`, `msg`, `input`. The same validator is used by 019.
+- `extra="forbid"`. `list_price` uses spike 014's types from `backend/app/schemas_money.py`: `PriceIn` in the request (a `BeforeValidator` `parse_price`: string only, the AC3 order and messages, regex with `[0-9]` never `\d`, quantised to 4 decimals without rounding because more than 4 decimals is rejected, never `-0`) and `MoneyOut` in every response. Errors are raised as `PydanticCustomError("value_error", "<message>")`, so `type` is `"value_error"` and `msg` is the message exactly, with no "Value error, " prefix; the item keys are `loc`, `msg`, `type` (the app's 422 handler leaves out `input`). The same validator is used by 019.
 - A **missing** `list_price` key is answered by a `mode="before"` model validator on the request base that inserts `None`, so the answer is "Price is required" (otherwise Pydantic returns "Field required", type `missing`).
 - OpenAPI / Swagger: `WithJsonSchema` pins the request field to `{"type": "string", "pattern": "^[0-9]{1,14}(\\.[0-9]{1,4})?$", "examples": ["1249.99"]}` (without it Swagger offers a number); the response field is `{"type": "string"}`. `list_price` stays in `required`.
 - Services and tests pass `Decimal` to the ORM, never `str`/`float`; the service validates through the schema first (the `Money` type's own errors are developer errors, not user errors). The DB CHECK `ck_price_book_entries_list_price_nonneg` (017) is the last safety net behind the API's "Price cannot be negative".
@@ -104,7 +105,7 @@ None (tables from 017). `created_at` = `updated_at` = now (UTC). Uniqueness via 
 |                                                                       | Up to 4 decimals, e.g. 1249.99  |
 |                                                                       |         [Cancel] [Save]         |
 ```
-- "+ Add price" primary toolbar button (`data-testid="add-price"`) in the detail header and in the empty state. Panel `price-form`, H2 "Add price", route `/price-books/:id/prices/new`, shared `FormPanel`.
+- "+ Add price" primary toolbar button (`data-testid="add-price"`) in the detail header, and `data-testid="empty-add-price"` in the empty state. Panel `price-form`, H2 "Add price", route `/price-books/:id/prices/new`, shared `FormPanel`.
 - Product: RAC `Select` (`field-product`) from `GET /api/products?status=active` (slice 003), option label "SKU — Name". Currency: RAC `Select` (`field-currency`) from `GET /api/currencies`. List price: `field-list-price`, string state, client rules = AC3 (shared `priceRules.ts`: regex with `[0-9]`, never `\d`; `"-0"` / `"-0.00"` and leading zeros pass and are sent as typed, the API normalises them), trims before validating and sending. Table values are formatted by 017's `frontend/src/lib/money.ts`.
 - Banner texts: "Price for {SKU} in {currency} added". The list price is never echoed formatted in a banner.
 - On success: invalidate the book's prices, the book and the list (for `price_count`).
@@ -205,6 +206,8 @@ Run `uv run python -m app.seed --reset` first.
 | U15 | AC10, AC3 | On `/price-books/6`, "+ Add price": `SUP-PRM-1Y`, `USD — US dollar`, List price `-0.00`, Tab, Save | No error under List price; banner "Price for SUP-PRM-1Y in USD added"; DevTools: request body `"list_price":"-0.00"`, response `"list_price":"0.0000"`; new row `0.00 USD`, no dotted underline |
 | U16 | AC10 | In the Add price panel type List price `١٢٣` (paste it), Tab; then `NaN`, Tab; then `Infinity`, Tab; then `1299.99500`, Tab | "Enter a number, e.g. 1249.99" three times; then "At most 4 decimal places"; DevTools Network: no `POST` |
 | U17 | AC10, AC3 | `SW-ERP-ENT`, `GBP — Pound sterling`, List price `00000000000000001`, Save | No error; banner "Price for SW-ERP-ENT in GBP added"; new row `1.00 GBP`, no dotted underline |
+| U18 | AC11 | Repeat U7 (`SRV-R740-01`, `USD — US dollar`, `1.00`, Save), then change only Currency to `JPY — Japanese yen`; don't save | After Save: the "already has a price in USD" error and the banner. After changing Currency: both are gone, because the error is about USD. Cancel |
+| U19 | AC9 | On `/price-books/1` with the panel open, look at `SRV-EDGE-02` and `UPS-3KVA-RM` in the table | Each still shows the start of its product name, with "· inactive product" below it |
 
 ## Definition of Done
 - [ ] Migration + API + UI implemented, matching the contract

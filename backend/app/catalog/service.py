@@ -18,6 +18,7 @@ from app.catalog.schemas import (
     CategoryCreate,
     CategoryUpdate,
     PriceBookCreate,
+    PriceCreate,
     ProductCreate,
     ProductUpdate,
 )
@@ -110,6 +111,7 @@ def list_products(
 PG_SKU_CONSTRAINT = "products_sku_key"
 CATEGORY_NAME_INDEX = "ux_categories_name_ci"
 PRICE_BOOK_NAME_INDEX = "ux_price_books_name_ci"
+PRICE_UNIQUE_INDEX = "ux_price_book_entries_book_product_currency"
 MAX_INT4 = 2**31 - 1
 
 CategoryRow = tuple[Category, int]
@@ -491,20 +493,125 @@ def list_currencies(session: Session) -> list[Currency]:
     return list(session.scalars(select(Currency).order_by(Currency.code)))
 
 
-def list_prices(session: Session, price_book_id: int) -> list[PriceBookEntry]:
-    """Active and inactive prices of a book by product SKU (binary order), then currency, in one
-    query with their products. Never ordered by `list_price` (see `app.money`)."""
-    get_price_book(session, price_book_id)
-    pg = session.get_bind().dialect.name == "postgresql"
-    stmt = (
+def _price_rows(price_book_id: int) -> Select[tuple[PriceBookEntry]]:
+    """The prices of a book with their products, in one query."""
+    return (
         select(PriceBookEntry)
         .join(PriceBookEntry.product)
         # the response has no category, so do not join it
         .options(contains_eager(PriceBookEntry.product).lazyload(Product.category))
         .where(PriceBookEntry.price_book_id == price_book_id)
-        .order_by(Product.sku.collate("C") if pg else Product.sku, PriceBookEntry.currency)
+    )
+
+
+def list_prices(session: Session, price_book_id: int) -> list[PriceBookEntry]:
+    """Active and inactive prices of a book by product SKU (binary order), then currency, in one
+    query with their products. Never ordered by `list_price` (see `app.money`)."""
+    get_price_book(session, price_book_id)
+    pg = session.get_bind().dialect.name == "postgresql"
+    stmt = _price_rows(price_book_id).order_by(
+        Product.sku.collate("C") if pg else Product.sku, PriceBookEntry.currency
     )
     return list(session.scalars(stmt))
+
+
+class PriceNotFoundError(Exception):
+    pass
+
+
+class DuplicatePriceError(Exception):
+    """The book already has a price for this product and currency; `is_active` is its state."""
+
+    def __init__(self, sku: str, currency: str, is_active: bool) -> None:
+        super().__init__(sku, currency, is_active)
+        self.sku = sku
+        self.currency = currency
+        self.is_active = is_active
+
+
+def get_price(session: Session, price_book_id: int, price_id: int) -> PriceBookEntry:
+    get_price_book(session, price_book_id)
+    price = None
+    if _in_int4(price_id):
+        stmt = _price_rows(price_book_id).where(PriceBookEntry.id == price_id)
+        price = session.scalars(stmt).first()
+    if price is None:
+        raise PriceNotFoundError
+    return price
+
+
+def validate_price_create(session: Session, body: object) -> PriceCreate:
+    """Every rule of the body at once, including the product and currency lookups. Raises
+    pydantic's ValidationError."""
+
+    def product_is_active(product_id: int) -> bool | None:
+        product = session.get(Product, product_id) if _in_int4(product_id) else None
+        return None if product is None else product.is_active
+
+    context = {
+        "product_is_active": product_is_active,
+        "currencies": {c.code for c in list_currencies(session)},
+    }
+    # from_attributes: the same error type as other endpoints for a body that is not an object
+    return PriceCreate.model_validate(body, context=context, from_attributes=True)
+
+
+def _find_price_state(
+    session: Session, price_book_id: int, product_id: int, currency: str
+) -> bool | None:
+    """`is_active` of the price with this key, or None when there is none."""
+    return session.scalar(
+        select(PriceBookEntry.is_active).where(
+            PriceBookEntry.price_book_id == price_book_id,
+            PriceBookEntry.product_id == product_id,
+            PriceBookEntry.currency == currency,
+        )
+    )
+
+
+def _is_price_key_violation(exc: IntegrityError) -> bool:
+    """True only for the unique index on (book, product, currency)."""
+    orig = exc.orig
+    constraint = getattr(getattr(orig, "diag", None), "constraint_name", None)  # psycopg
+    if constraint is not None:
+        return constraint == PRICE_UNIQUE_INDEX
+    # SQLite names the columns of a plain unique index, not the index
+    return str(orig).strip() == (
+        "UNIQUE constraint failed: price_book_entries.price_book_id, "
+        "price_book_entries.product_id, price_book_entries.currency"
+    )
+
+
+def create_price(session: Session, price_book_id: int, data: PriceCreate) -> PriceBookEntry:
+    """Insert an active price; any book accepts one, whatever its state or dates. `data` comes
+    from `validate_price_create`. The unique index decides races."""
+    get_price_book(session, price_book_id)
+    product = get_product(session, data.product_id)
+    sku = product.sku
+    state = _find_price_state(session, price_book_id, data.product_id, data.currency)
+    if state is not None:
+        raise DuplicatePriceError(sku, data.currency, state)
+    now = utcnow()
+    price = PriceBookEntry(
+        price_book_id=price_book_id,
+        product=product,
+        currency=data.currency,
+        list_price=data.list_price,
+        is_active=True,
+        created_at=now,
+        updated_at=now,
+        deactivated_at=None,
+    )
+    session.add(price)
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        if _is_price_key_violation(exc):
+            state = _find_price_state(session, price_book_id, data.product_id, data.currency)
+            raise DuplicatePriceError(sku, data.currency, state is not False) from exc
+        raise
+    return price
 
 
 class DuplicatePriceBookNameError(Exception):

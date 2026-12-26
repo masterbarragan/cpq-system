@@ -69,12 +69,13 @@ export async function fetchProducts(query: ProductQuery = DEFAULT_QUERY, signal?
 export const productsKey = ['products'] as const;
 
 /** Server-side search/sort/filter. Previous rows stay on screen while a new query loads. */
-export function useProducts(query: ProductQuery = DEFAULT_QUERY) {
+export function useProducts(query: ProductQuery = DEFAULT_QUERY, options: { refetchOnMount?: 'always' } = {}) {
   const normalized: ProductQuery = { ...query, q: query.q.trim() };
   return useQuery({
     queryKey: [...productsKey, normalized],
     queryFn: ({ signal }) => fetchProducts(normalized, signal),
     placeholderData: keepPreviousData,
+    refetchOnMount: options.refetchOnMount,
   });
 }
 

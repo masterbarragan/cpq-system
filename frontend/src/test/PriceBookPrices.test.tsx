@@ -196,7 +196,7 @@ describe('money display (AC7, AC8)', () => {
     const user = userEvent.setup();
     renderApp('/price-books/5');
     const grid = await table();
-    for (const id of ['step-catalog', 'step-price-books', 'step-pricing', 'toggle-theme', 'toggle-density', 'back-to-price-books']) {
+    for (const id of ['step-catalog', 'step-price-books', 'step-pricing', 'toggle-theme', 'toggle-density', 'back-to-price-books', 'add-price']) {
       await user.tab();
       await waitFor(() => expect(screen.getByTestId(id)).toHaveFocus());
     }
@@ -264,7 +264,7 @@ describe('inactive product and price (AC9)', () => {
 });
 
 describe('loading, empty, not found and error states (AC10, AC11)', () => {
-  it('shows the empty state of book 6 without a button or hint', async () => {
+  it('shows the empty state of book 6 with "+ Add price" and no hint', async () => {
     mockPriceApi();
     renderApp('/price-books/6');
     const empty = await screen.findByTestId('empty-state');
@@ -272,7 +272,7 @@ describe('loading, empty, not found and error states (AC10, AC11)', () => {
     expect(screen.getByTestId('price-count')).toHaveTextContent('0 prices');
     expect(within(empty).getByText('No prices yet')).toBeInTheDocument();
     expect(within(empty).getByText('Prices you add to this price book will appear here.')).toBeInTheDocument();
-    expect(within(empty).queryByRole('button')).toBeNull();
+    expect(within(empty).getByRole('button', { name: '+ Add price' })).toBeInTheDocument();
     expect(screen.queryByTestId('precision-hint')).toBeNull();
   });
 

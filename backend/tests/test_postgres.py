@@ -124,6 +124,63 @@ def test_prices_exact_values_order_counts_and_constraints(migrated: str) -> None
         engine.dispose()
 
 
+def test_add_price_exact_values_and_409(migrated: str) -> None:
+    c = _pg_client(migrated)
+    url = "/api/price-books/6/prices"
+    for product_id, value, stored in [
+        (1, "99999999999999.9999", "99999999999999.9999"),
+        (2, "-0.00", "0.0000"),
+        (3, "01299.995", "1299.9950"),
+    ]:
+        body = {"product_id": product_id, "currency": "USD", "list_price": value}
+        r = c.post(url, json=body)
+        assert (r.status_code, r.json()["list_price"]) == (201, stored), r.text
+        assert c.get(r.headers["location"]).json() == r.json()
+    assert _rows(
+        migrated,
+        "SELECT id, list_price::text FROM price_book_entries WHERE id > 20 ORDER BY id",
+    ) == [(21, "99999999999999.9999"), (22, "0.0000"), (23, "1299.9950")]
+    r = c.post(
+        "/api/price-books/1/prices",
+        json={"product_id": 5, "currency": "EUR", "list_price": "1"},
+    )
+    assert (r.status_code, r.json()["detail"][0]["msg"]) == (
+        409,
+        "SRV-R740-01 already has an inactive price in EUR in this price book. "
+        "Reactivate it instead.",
+    )
+    for product_id, currency in [(2**31, "USD"), (1, "US\u0000")]:
+        body = {"product_id": product_id, "currency": currency, "list_price": "1"}
+        assert c.post(url, json=body).status_code == 422
+    assert c.get(f"/api/price-books/1/prices/{2**31}").status_code == 404
+
+
+def test_price_index_violation_translated_when_lookup_misses(
+    migrated: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.catalog import service
+
+    c = _pg_client(migrated)
+    real = service._find_price_state
+    calls: list[int] = []
+
+    def miss_once(*args: Any) -> bool | None:
+        calls.append(1)
+        return None if len(calls) == 1 else real(*args)
+
+    monkeypatch.setattr(service, "_find_price_state", miss_once)
+    body = {"product_id": 5, "currency": "USD", "list_price": "1.00"}
+    r = c.post("/api/price-books/1/prices", json=body)
+    assert (r.status_code, r.json()["detail"][0]["msg"]) == (
+        409,
+        "SRV-R740-01 already has a price in USD in this price book",
+    )
+    assert len(calls) == 2
+    assert _scalar(migrated, "SELECT COUNT(*) FROM price_book_entries") == 20
+    r = c.post("/api/price-books/1/prices", json={**body, "currency": "GBP"})
+    assert r.status_code == 201  # the connection is usable after the rollback
+
+
 def test_case_insensitive_category_rejected(migrated: str) -> None:
     engine = make_engine(migrated)
     try:

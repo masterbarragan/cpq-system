@@ -10,6 +10,7 @@ from pydantic import (
     StrictInt,
     StrictStr,
     ValidationInfo,
+    WrapValidator,
     field_validator,
     model_validator,
 )
@@ -20,6 +21,7 @@ from app.catalog.rules import (
     CATEGORY_NAME_TOO_LONG_MESSAGE,
     DATE_FORMAT_MESSAGE,
     DATE_ORDER_MESSAGE,
+    INACTIVE_PRODUCT_MESSAGE,
     NAME_INVALID_MESSAGE,
     NAME_MAX_LENGTH,
     NAME_REQUIRED_MESSAGE,
@@ -27,6 +29,8 @@ from app.catalog.rules import (
     PRICE_BOOK_NAME_MAX_LENGTH,
     PRICE_BOOK_NAME_TOO_LONG_MESSAGE,
     SKU_MESSAGE,
+    UNKNOWN_PRODUCT_MESSAGE,
+    UNSUPPORTED_CURRENCY_MESSAGE,
     VALID_FROM_REQUIRED_MESSAGE,
     Validity,
     has_invalid_name_chars,
@@ -34,6 +38,7 @@ from app.catalog.rules import (
     parse_iso_date,
 )
 from app.money import MoneyOut
+from app.schemas_money import PriceIn, PriceRequestBase
 
 
 def _to_utc_z(value: datetime) -> str:
@@ -166,6 +171,47 @@ class PriceOut(BaseModel):
 class PriceList(BaseModel):
     items: list[PriceOut]
     total: int
+
+
+class PriceCreate(PriceRequestBase):
+    """Body of POST /api/price-books/{book_id}/prices. New prices are always active; extra fields
+    are rejected.
+
+    Validate with a context, so that unknown or inactive references are reported together with
+    the other errors: `product_is_active(id)` (None when there is no such product) and
+    `currencies` (the supported codes)."""
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [{"product_id": 5, "currency": "GBP", "list_price": "1249.99"}]
+        }
+    )
+
+    product_id: StrictInt = Field(description="An active product.")
+    currency: StrictStr = Field(description="A code from GET /api/currencies, exactly as written.")
+    list_price: PriceIn = Field(description="A string with at most 4 decimals, zero or more.")
+
+    @field_validator("product_id")
+    @classmethod
+    def _check_product(cls, value: int, info: ValidationInfo) -> int:
+        is_active = info.context["product_is_active"](value)
+        if is_active is None:
+            raise PydanticCustomError("value_error", UNKNOWN_PRODUCT_MESSAGE)
+        if not is_active:
+            raise PydanticCustomError("value_error", INACTIVE_PRODUCT_MESSAGE)
+        return value
+
+    @field_validator("currency")
+    @classmethod
+    def _check_currency(cls, value: str, info: ValidationInfo) -> str:
+        if value not in info.context["currencies"]:
+            raise PydanticCustomError("value_error", UNSUPPORTED_CURRENCY_MESSAGE)
+        return value
+
+
+# The route's body type: documented as `PriceCreate`, but handed over unvalidated, because the
+# validation needs the database (see `service.validate_price_create`).
+PriceCreateBody = Annotated[PriceCreate, WrapValidator(lambda value, _handler: value)]
 
 
 def _clean_name(value: str, max_length: int, too_long_message: str) -> str:
