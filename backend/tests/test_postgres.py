@@ -710,3 +710,40 @@ def test_edit_price_book_409_no_op_and_date_race(
         ],
     )
     assert _rows(migrated, row)[0][1:3] == (date(2028, 1, 1), date(2029, 12, 31))
+
+
+def test_price_book_status_round_trip_and_409(migrated: str) -> None:
+    c = _pg_client(migrated)
+    url = "/api/price-books/1"
+    book = (
+        "SELECT name, valid_from, valid_to, is_active, deactivated_at, updated_at "
+        "FROM price_books WHERE id = 1"
+    )
+    prices = "SELECT * FROM price_book_entries ORDER BY id"
+    before = _rows(migrated, prices)
+
+    off = c.post(f"{url}/deactivate")
+    assert off.status_code == 200, off.text
+    assert (off.json()["is_active"], off.json()["price_count"]) == (False, 11)
+    assert off.json()["deactivated_at"] == off.json()["updated_at"]
+    stored = _rows(migrated, book)
+    [(name, _, _, active, deactivated, updated)] = stored
+    assert (name, active) == ("Standard", False)
+    assert deactivated == updated
+    r = c.post(f"{url}/deactivate")
+    assert (r.status_code, r.json()) == (409, {"detail": "Price book Standard is already inactive"})
+    assert _rows(migrated, book) == stored
+
+    on = c.post(f"{url}/reactivate")
+    assert (on.status_code, on.json()["is_active"], on.json()["deactivated_at"]) == (
+        200,
+        True,
+        None,
+    ), on.text
+    r = c.post(f"{url}/reactivate")
+    assert (r.status_code, r.json()) == (409, {"detail": "Price book Standard is already active"})
+    assert _rows(migrated, prices) == before
+    for action in ("deactivate", "reactivate"):
+        assert c.post(f"/api/price-books/{2**31}/{action}").status_code == 404
+    assert c.delete(url).status_code == 405
+    assert _scalar(migrated, "SELECT COUNT(*) FROM price_books") == 6

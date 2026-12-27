@@ -22,7 +22,7 @@ interface Props {
 }
 
 /**
- * Footer of an edit panel with a status action (slices 006, 020; style guide 4.8): the status button on the left,
+ * Footer of an edit panel with a status action (slices 006, 020, 022; style guide 4.8): the status button on the left,
  * Cancel + Save on the right. Save submits the surrounding form.
  */
 export function StatusFormActions({ active, pending, saveDisabled, statusRef, saveRef, onDeactivate, onReactivate, onCancel }: Props) {

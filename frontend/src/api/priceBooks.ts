@@ -185,14 +185,14 @@ function byName(a: PriceBook, b: PriceBook): number {
   return x < y ? -1 : x > y ? 1 : a.id - b.id;
 }
 
-/** Renames a book or changes its validity dates (slice 021). Its prices are not affected. */
-export function useUpdatePriceBook(bookId: number) {
+/** After a write of one book: the answer goes into the page and the list, then everything is read again. */
+function usePriceBookWrite(bookId: number) {
   const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (body: PriceBookUpdate) => sendJson<PriceBook>('PATCH', `/api/price-books/${bookId}`, body),
-    networkMode: 'always',
+  return {
+    // Offline must reach the "not reachable" banner, not pause the mutation and leave the form locked.
+    networkMode: 'always' as const,
     // Awaited before the form's own callback, as for a price write.
-    onSuccess: async (book) => {
+    onSuccess: async (book: PriceBook) => {
       // A read still in flight may predate the write and would put the old values back.
       await Promise.all([priceBookKey(bookId), priceBookListKey].map((queryKey) => queryClient.cancelQueries({ queryKey })));
       queryClient.setQueryData(priceBookKey(bookId), book);
@@ -202,10 +202,29 @@ export function useUpdatePriceBook(bookId: number) {
         (list) => list && { ...list, items: list.items.map((b) => (b.id === book.id ? book : b)).sort(byName) },
       );
     },
-    onSettled: (_book, error) => {
+    onSettled: (_book: PriceBook | undefined, error: Error | null) => {
       // After a 404 the form stays up with its message; reading again would swap the page for "not found".
       if (error instanceof ApiError && error.status === 404) return;
       void queryClient.cancelQueries({ queryKey: priceBooksKey }).then(() => queryClient.invalidateQueries({ queryKey: priceBooksKey }));
     },
+  };
+}
+
+/** Renames a book or changes its validity dates (slice 021). Its prices are not affected. */
+export function useUpdatePriceBook(bookId: number) {
+  return useMutation({
+    mutationFn: (body: PriceBookUpdate) => sendJson<PriceBook>('PATCH', `/api/price-books/${bookId}`, body),
+    ...usePriceBookWrite(bookId),
+  });
+}
+
+/**
+ * Deactivate (`false`) / reactivate (`true`), slice 022: a POST without a body that answers the book. A 409 (already in
+ * that state) reads the book again, so the panel and the header show its current state.
+ */
+export function useSetPriceBookActive(bookId: number) {
+  return useMutation({
+    mutationFn: (active: boolean) => sendJson<PriceBook>('POST', `/api/price-books/${bookId}/${active ? 'reactivate' : 'deactivate'}`),
+    ...usePriceBookWrite(bookId),
   });
 }

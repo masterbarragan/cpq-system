@@ -21,6 +21,7 @@ from app.catalog.rules import (
     duplicate_sku_message,
     inactive_product_message,
     price_book_not_found_message,
+    price_book_state_message,
     price_book_validity,
     price_not_found_message,
     price_state_message,
@@ -1114,3 +1115,75 @@ def reactivate_price(
     price_book_id: Annotated[int, Path(alias="book_id")], price_id: int, session: SessionDep
 ) -> PriceOut:
     return _set_price_active(session, price_book_id, price_id, True)
+
+
+def _set_price_book_active(session: Session, price_book_id: int, active: bool) -> PriceBookOut:
+    try:
+        book, price_count = service.set_price_book_active(session, price_book_id, active)
+    except service.PriceBookNotFoundError:
+        raise _price_book_not_found(price_book_id) from None
+    except service.PriceBookStateError as exc:
+        raise HTTPException(
+            status_code=409, detail=price_book_state_message(exc.name, exc.state)
+        ) from None
+    return _price_book_out(book, price_count, service.utc_today())
+
+
+_EXAMPLE_DEACTIVATED_PRICE_BOOK = {
+    "id": 1,
+    "name": "Standard",
+    "valid_from": "2026-01-01",
+    "valid_to": None,
+    "validity": "current",
+    "is_active": False,
+    "created_at": "2026-12-17T09:00:00Z",
+    "updated_at": "2026-12-17T12:30:00Z",
+    "deactivated_at": "2026-12-17T12:30:00Z",
+    "price_count": 11,
+}
+
+_EXAMPLE_REACTIVATED_PRICE_BOOK = {
+    **_EXAMPLE_DEACTIVATED_PRICE_BOOK,
+    "is_active": True,
+    "updated_at": "2026-12-17T12:45:00Z",
+    "deactivated_at": None,
+}
+
+
+def _price_book_wrong_state(example: str) -> dict:
+    return {
+        "model": MessageResponse,
+        "description": "The price book is already in the requested state; nothing is written.",
+        "content": {"application/json": {"example": {"detail": example}}},
+    }
+
+
+@price_books_router.post(
+    "/{id}/deactivate",
+    response_model=PriceBookOut,
+    responses={
+        200: {"content": {"application/json": {"example": _EXAMPLE_DEACTIVATED_PRICE_BOOK}}},
+        404: _PRICE_BOOK_NOT_FOUND,
+        409: _price_book_wrong_state(price_book_state_message("Standard", "inactive")),
+    },
+)
+def deactivate_price_book(
+    price_book_id: Annotated[int, Path(alias="id")], session: SessionDep
+) -> PriceBookOut:
+    """Soft delete: the book and its prices stay; there is no hard delete."""
+    return _set_price_book_active(session, price_book_id, False)
+
+
+@price_books_router.post(
+    "/{id}/reactivate",
+    response_model=PriceBookOut,
+    responses={
+        200: {"content": {"application/json": {"example": _EXAMPLE_REACTIVATED_PRICE_BOOK}}},
+        404: _PRICE_BOOK_NOT_FOUND,
+        409: _price_book_wrong_state(price_book_state_message("QA display cases", "active")),
+    },
+)
+def reactivate_price_book(
+    price_book_id: Annotated[int, Path(alias="id")], session: SessionDep
+) -> PriceBookOut:
+    return _set_price_book_active(session, price_book_id, True)

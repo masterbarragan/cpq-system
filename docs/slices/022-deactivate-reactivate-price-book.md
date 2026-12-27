@@ -3,7 +3,8 @@ id: 022
 type: story
 epic: Price books
 title: Deactivate and reactivate a price book (soft delete)
-status: spec-approved
+status: committed
+approved_on: 2026-12-26
 jira: PLAY-100
 jira_epic: PLAY-91
 depends_on: [001, 002, 015, 017, 021]
@@ -107,7 +108,7 @@ Before A1 note `SELECT MAX(updated_at) FROM price_book_entries WHERE price_book_
 | S9 | AC9, AC2 | U4 | `SELECT is_active, deactivated_at IS NOT NULL FROM price_books WHERE id = 1;` and `SELECT COUNT(*), SUM(is_active) FROM price_book_entries WHERE price_book_id = 1;` | `0|1` and `11|10` |
 | S10 | AC10 | U6 | `SELECT is_active, deactivated_at FROM price_books WHERE id = 4;` | `1|` (NULL) |
 | S11 | AC11 | U8 | `SELECT name FROM price_books WHERE id = 5;` | `QA display cases` (the typed name was not saved) |
-| S12 | AC7, AC12 | U1, U10 | `SELECT COUNT(*) FROM price_books WHERE is_active = 0;` | `1` before U4 (opening the dialog writes nothing) |
+| S12 | AC7, AC12 | U1–U3 | `SELECT COUNT(*) FROM price_books WHERE is_active = 0;` | `1` (opening the dialog writes nothing) |
 
 ### UI
 Run `uv run python -m app.seed --reset` first.
@@ -124,6 +125,9 @@ Run `uv run python -m app.seed --reset` first.
 | U8 | AC11 | On `/price-books/5/edit` type Name `QA display cases X` without saving, "Deactivate" + confirm, "Reactivate", then "Cancel" | The typed name stays in the field after each status change; "Save" still enabled; H1 still "QA display cases" (nothing saved) |
 | U9 | AC10 | Keyboard only: on `/price-books/1/edit` (now inactive) Tab to "Reactivate", Enter | Reactivated; focus on "Deactivate" |
 | U10 | AC12 | Open the dialog, run **axe DevTools** in the 4 theme/density combinations (automated: `vitest-axe`) | 0 violations |
+| U11 | AC7, AC11 | On `/price-books/1/edit` type Name `Standard X` without saving, then "Deactivate"; then "Cancel" twice | The dialog title still says "Deactivate price book Standard?" (the saved name) |
+| U12 | AC9 | DevTools › Network › "3G": on `/price-books/1/edit` press "Deactivate", then "Deactivate" twice quickly in the dialog; while it runs press "+ Add price", "Edit details", a price row and Escape | Exactly one `POST`; nothing switches or closes until it ends; then the "deactivated" banner. Turn throttling off and reactivate |
+| U13 | AC7 | Look at the panel footer of `/price-books/1/edit` in compact and comfortable density | "Deactivate" on the left, "Cancel" and "Save" on the right, on one line; nothing overlaps or is cut off |
 
 ## Definition of Done
 - [ ] Migration + API + UI implemented, matching the contract

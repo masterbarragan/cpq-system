@@ -1,13 +1,14 @@
 import * as stylex from '@stylexjs/stylex';
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { Form } from 'react-aria-components';
-import { useUpdatePriceBook, type PriceBook } from '../../api/priceBooks';
+import { useSetPriceBookActive, useUpdatePriceBook, type PriceBook } from '../../api/priceBooks';
 import { SubmitError } from '../../api/request';
 import { StatusBadge } from '../../components/Badge';
-import { Button } from '../../components/Button';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { FormPanel } from '../../components/form/FormPanel';
 import { f } from '../../components/form/formStyles';
 import { countErrors } from '../../components/form/serverIssues';
+import { StatusFormActions } from '../../components/form/StatusFormActions';
 import { useDeferredBlur } from '../../components/form/useDeferredBlur';
 import { useFailureFocus } from '../../components/form/useFailureFocus';
 import { space } from '../../design/tokens.stylex';
@@ -44,35 +45,46 @@ const withDrafts = (drafts: Drafts, book: PriceBook): PriceBookValues => {
   };
 };
 
+/** The banner's message and the action it came from. */
+interface FormError {
+  from: 'save' | 'status';
+  text: string;
+}
+
 interface Props {
   book: PriceBook;
   /** Cancel, Escape: the page closes the panel and returns focus to "Edit details". */
   onClose: () => void;
   /** Changes when "Edit details" is pressed while the panel is already open: focus Name again. */
   focusSignal?: number;
-  /** True while a save runs: the page ignores row clicks and its header buttons meanwhile. */
+  /** True while a save or a status change runs: the page ignores row clicks and its header buttons meanwhile. */
   busyRef: MutableRefObject<boolean>;
 }
 
 /**
  * "Edit price book" side panel (slice 021): name and validity dates, the fields and rules of the create form. Only
- * changed fields are sent. The page keys it by book id, so nothing of one book, and no late reply for it, can reach
- * another.
+ * changed fields are sent. Deactivate / Reactivate (slice 022) changes the status alone; what is typed and not saved
+ * stays in the fields. The page keys it by book id, so nothing of one book, and no late reply for it, can reach another.
  */
 export function PriceBookEditForm({ book, onClose, focusSignal = 0, busyRef }: Props) {
   const update = useUpdatePriceBook(book.id);
-  const pending = update.isPending;
+  const setActive = useSetPriceBookActive(book.id);
+  // A status change locks the form like a save does: fields read-only, Cancel / Save / Escape off.
+  const pending = update.isPending || setActive.isPending;
   useBusy(busyRef, pending);
 
   const [drafts, setDrafts] = useState<Drafts>(UNTOUCHED);
   const [errors, setErrors] = useState<PriceBookFieldErrors>({});
   const [attempted, setAttempted] = useState(false);
   const [visitedTo, setVisitedTo] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<FormError | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [focusTick, setFocusTick] = useState(0);
   const handledTick = useRef(0);
-  const inFlight = useRef(false);
+  const inFlight = useRef(false); // a save or a status change: one request at a time
+  const [confirming, setConfirming] = useState(false);
+  const [statusTick, setStatusTick] = useState(0);
+  const handledStatus = useRef(0);
 
   const values = withDrafts(drafts, book);
   const unchanged = Object.keys(changedPriceBookFields(values, book)).length === 0;
@@ -81,6 +93,7 @@ export function PriceBookEditForm({ book, onClose, focusSignal = 0, busyRef }: P
   const validFromRef = useRef<HTMLInputElement>(null);
   const validToRef = useRef<HTMLInputElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
+  const statusRef = useRef<HTMLButtonElement>(null);
   const valuesRef = useRef(values);
   useEffect(() => {
     valuesRef.current = values;
@@ -124,6 +137,14 @@ export function PriceBookEditForm({ book, onClose, focusSignal = 0, busyRef }: P
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusTick, pending]);
 
+  // After a status change the button (now with the other label) takes focus once it is enabled again.
+  useEffect(() => {
+    if (statusTick === 0 || pending || handledStatus.current === statusTick) return;
+    handledStatus.current = statusTick;
+    blurs.withoutBlur(() => statusRef.current?.focus());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [statusTick, pending]);
+
   function edit(field: PriceBookField, value: string) {
     setSaved(null);
     // Back to the stored text is untouched again, so a later re-read cannot make the old text look like a change.
@@ -136,11 +157,23 @@ export function PriceBookEditForm({ book, onClose, focusSignal = 0, busyRef }: P
       // Nothing is left to save, so what the last Save said no longer applies.
       setErrors({});
       setAttempted(false);
-      setFormError(null);
+      setFormError((prev) => (prev?.from === 'save' ? null : prev));
     } else setErrors((prev) => clearedErrors(prev, field));
   }
 
-  /** Cancel, Escape: not while the request runs, even before the disabled buttons have rendered. */
+  /** Both refs at once: a second press can arrive before `pending` has rendered. */
+  function lock() {
+    inFlight.current = true;
+    busyRef.current = true;
+    failureFocus.remember();
+  }
+
+  function unlock() {
+    inFlight.current = false;
+    busyRef.current = false;
+  }
+
+  /** Cancel, Escape: not while a request runs, even before the disabled buttons have rendered. */
   function close() {
     if (!inFlight.current) onClose();
   }
@@ -158,9 +191,7 @@ export function PriceBookEditForm({ book, onClose, focusSignal = 0, busyRef }: P
       focusField(first);
       return;
     }
-    inFlight.current = true;
-    busyRef.current = true; // at once: a press can arrive before `pending` has rendered
-    failureFocus.remember();
+    lock();
     update.mutate(changedPriceBookFields(values, book), {
       onSuccess: (stored) => {
         blurs.clearHeld();
@@ -177,17 +208,48 @@ export function PriceBookEditForm({ book, onClose, focusSignal = 0, busyRef }: P
           const mapped = mapPriceBookIssues(issues);
           setErrors(mapped.fields);
           setAttempted(true);
-          setFormError(mapped.unmapped.length > 0 ? mapped.unmapped.join(' ') : null);
+          setFormError(mapped.unmapped.length > 0 ? { from: 'save', text: mapped.unmapped.join(' ') } : null);
           failureFocus.request(firstInvalidField(mapped.fields) ?? 'restore');
         } else {
           // 404: the detail says what vanished.
-          setFormError(err instanceof SubmitError && err.detail !== null ? err.detail : `Could not save the price book. ${err.message}`);
+          const text = err instanceof SubmitError && err.detail !== null ? err.detail : `Could not save the price book. ${err.message}`;
+          setFormError({ from: 'save', text });
           failureFocus.request('restore');
         }
       },
+      onSettled: unlock,
+    });
+  }
+
+  /**
+   * Deactivate (after the dialog) / Reactivate. The wanted state is passed in, not read from `book`: a re-read while
+   * the dialog is open must not turn a confirmed "Deactivate" into a reactivation.
+   */
+  function changeStatus(active: boolean) {
+    if (inFlight.current || pending) return;
+    blurs.clearHeld();
+    setSaved(null);
+    setFormError(null);
+    // "N fields need fixing" belongs to the last Save. The field messages stay, the derived date-order one included,
+    // which `attempted` may be the only reason to show.
+    if (attempted) setVisitedTo(true);
+    setAttempted(false);
+    lock();
+    setActive.mutate(active, {
+      onSuccess: (changed) => {
+        setSaved(`Price book ${changed.name} ${changed.is_active ? 'reactivated' : 'deactivated'}`);
+      },
+      onError: (err) => {
+        // 409 / 404: the detail text; after a 409 the mutation reads the book again.
+        const text =
+          err instanceof SubmitError && err.detail !== null
+            ? err.detail
+            : `Could not ${active ? 'reactivate' : 'deactivate'} the price book. ${err.message}`;
+        setFormError({ from: 'status', text });
+      },
       onSettled: () => {
-        inFlight.current = false;
-        busyRef.current = false;
+        unlock();
+        setStatusTick((n) => n + 1);
       },
     });
   }
@@ -195,13 +257,14 @@ export function PriceBookEditForm({ book, onClose, focusSignal = 0, busyRef }: P
   const count = countErrors(shown);
 
   return (
+    <>
     <FormPanel
       testId="price-book-form"
       title="Edit price book"
       saved={saved}
       errorCount={count}
       showCount={attempted && count > 0}
-      formError={formError}
+      formError={formError?.text ?? null}
       pending={pending}
       onClose={close}
       onPointerDownCapture={blurs.pointerDown}
@@ -231,15 +294,33 @@ export function PriceBookEditForm({ book, onClose, focusSignal = 0, busyRef }: P
           </span>
           <StatusBadge active={book.is_active} />
         </div>
-        <div data-testid="form-actions" {...stylex.props(f.actions)}>
-          <Button variant="secondary" size="field" data-testid="form-cancel" isDisabled={pending} onPress={close}>
-            Cancel
-          </Button>
-          <Button ref={saveRef} variant="primary" size="field" type="submit" data-testid="form-save" isDisabled={pending || unchanged}>
-            Save
-          </Button>
-        </div>
+        <StatusFormActions
+          active={book.is_active}
+          pending={pending}
+          saveDisabled={pending || unchanged}
+          statusRef={statusRef}
+          saveRef={saveRef}
+          onDeactivate={() => {
+            blurs.clearHeld(); // the press took focus off a field: the dialog opens without judging the text
+            setConfirming(true);
+          }}
+          onReactivate={() => changeStatus(true)}
+          onCancel={close}
+        />
       </Form>
     </FormPanel>
+    {/* Outside the panel: the dialog's keys and presses must not reach its handlers. */}
+    <ConfirmDialog
+      isOpen={confirming}
+      title={`Deactivate price book ${book.name}?`}
+      text="Its prices will no longer be used for pricing. You can reactivate it at any time."
+      confirmLabel="Deactivate"
+      onCancel={() => setConfirming(false)}
+      onConfirm={() => {
+        setConfirming(false);
+        changeStatus(false);
+      }}
+    />
+    </>
   );
 }

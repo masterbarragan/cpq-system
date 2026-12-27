@@ -459,6 +459,15 @@ class PriceBookNotFoundError(Exception):
         self.price_book_id = price_book_id
 
 
+class PriceBookStateError(Exception):
+    """Deactivate on an inactive price book, or reactivate on an active one."""
+
+    def __init__(self, name: str, state: str) -> None:
+        super().__init__(name, state)
+        self.name = name
+        self.state = state
+
+
 def utc_today() -> date:
     """The day price book validity is judged against: today in UTC."""
     return utcnow().date()
@@ -803,4 +812,26 @@ def update_price_book(session: Session, price_book_id: int, data: PriceBookUpdat
             raise PriceBookDateOrderError(field) from exc
         raise
     session.refresh(book)  # a column this request did not write may have changed meanwhile
+    return book, price_count
+
+
+def set_price_book_active(session: Session, price_book_id: int, active: bool) -> PriceBookRow:
+    """Deactivate / reactivate a book; its prices are never written. The UPDATE repeats the
+    state check, so of two simultaneous requests only one succeeds and the other gets the
+    wrong-state error."""
+    book, price_count = get_price_book(session, price_book_id)
+    wrong_state = PriceBookStateError(book.name, "active" if active else "inactive")
+    if book.is_active == active:
+        raise wrong_state
+    now = utcnow()
+    result = session.execute(
+        update(PriceBook)
+        .where(PriceBook.id == price_book_id, PriceBook.is_active.is_(not active))
+        .values(is_active=active, updated_at=now, deactivated_at=None if active else now)
+    )
+    if result.rowcount == 0:
+        session.rollback()
+        raise wrong_state
+    session.commit()
+    session.refresh(book)
     return book, price_count

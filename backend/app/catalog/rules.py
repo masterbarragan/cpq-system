@@ -89,6 +89,11 @@ def price_book_not_found_message(price_book_id: int) -> str:
     return f"Price book {price_book_id} not found"
 
 
+def price_book_state_message(name: str, state: str) -> str:
+    """`state` is "active" or "inactive": the state the price book is already in."""
+    return f"Price book {name} is already {state}"
+
+
 # --- Price books: create (slice 016) ---
 
 PRICE_BOOK_NAME_MAX_LENGTH = 60
