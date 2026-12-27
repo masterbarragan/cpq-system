@@ -196,7 +196,7 @@ describe('money display (AC7, AC8)', () => {
     const user = userEvent.setup();
     renderApp('/price-books/5');
     const grid = await table();
-    for (const id of ['step-catalog', 'step-price-books', 'step-pricing', 'toggle-theme', 'toggle-density', 'back-to-price-books', 'add-price']) {
+    for (const id of ['step-catalog', 'step-price-books', 'step-pricing', 'toggle-theme', 'toggle-density', 'back-to-price-books', 'edit-price-book', 'add-price']) {
       await user.tab();
       await waitFor(() => expect(screen.getByTestId(id)).toHaveFocus());
     }

@@ -659,3 +659,54 @@ def test_price_status_round_trip_and_409(migrated: str) -> None:
     assert c.post(f"/api/price-books/{2**31}/prices/5/reactivate").status_code == 404
     assert c.delete(url).status_code == 405
     assert _scalar(migrated, "SELECT COUNT(*) FROM price_book_entries") == 20
+
+
+def test_edit_price_book_409_no_op_and_date_race(
+    migrated: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.catalog import service
+
+    c = _pg_client(migrated)
+    row = "SELECT name, valid_from, valid_to, updated_at FROM price_books WHERE id = 6"
+    r = c.patch("/api/price-books/6", json={"name": "Élan", "valid_to": "2029-12-31"})
+    assert (r.status_code, r.json()["valid_to"], r.json()["price_count"]) == (200, "2029-12-31", 0)
+    stored = _rows(migrated, row)
+    assert c.patch("/api/price-books/6", json={"name": " Élan "}).status_code == 200
+    assert _rows(migrated, row) == stored
+    r = c.patch("/api/price-books/5", json={"name": "éLAN"})
+    assert (r.status_code, r.json()) == (409, _pg_book_duplicate("Élan"))
+    r = c.patch("/api/price-books/6", json={"valid_to": "2025-12-31"})
+    assert r.json()["detail"][0]["loc"] == ["body", "valid_to"]
+    assert c.patch(f"/api/price-books/{2**31}", json={"name": "x"}).status_code == 404
+
+    # the unique index, when the lookup misses
+    with monkeypatch.context() as m:
+        m.setattr(service, "_find_price_book_by_name", lambda *a, **k: None)
+        r = c.patch("/api/price-books/6", json={"name": "STANDARD"})
+    assert (r.status_code, r.json()) == (409, _pg_book_duplicate("Standard"))
+    assert _rows(migrated, row) == stored
+
+    # the CHECK, when the other date changes between the validation and the write
+    real = service.utcnow
+
+    def concurrent_utcnow() -> Any:
+        engine = create_engine(normalise_url(migrated))
+        with engine.begin() as conn:
+            conn.execute(text("UPDATE price_books SET valid_from = '2028-01-01' WHERE id = 6"))
+        engine.dispose()
+        return real()
+
+    with monkeypatch.context() as m:
+        m.setattr(service, "utcnow", concurrent_utcnow)
+        r = c.patch("/api/price-books/6", json={"valid_to": "2027-06-30"})
+    assert (r.status_code, r.json()["detail"]) == (
+        422,
+        [
+            {
+                "loc": ["body", "valid_to"],
+                "msg": "Valid to must be on or after valid from",
+                "type": "value_error",
+            }
+        ],
+    )
+    assert _rows(migrated, row)[0][1:3] == (date(2028, 1, 1), date(2029, 12, 31))

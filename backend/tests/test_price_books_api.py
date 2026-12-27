@@ -157,8 +157,7 @@ def test_singular_path_is_404(seeded: TestClient) -> None:
     assert (r.status_code, r.json()) == (404, {"detail": "Not Found"})
 
 
-def test_no_edit_or_delete_endpoints(seeded: TestClient) -> None:
-    assert seeded.patch("/api/price-books/1", json={}).status_code == 405
+def test_no_delete_endpoint(seeded: TestClient) -> None:
     assert seeded.delete("/api/price-books/1").status_code == 405
 
 

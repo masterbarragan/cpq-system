@@ -32,6 +32,9 @@ export interface PriceBookInput {
   valid_to: string | null;
 }
 
+/** `PATCH /api/price-books/{id}` body: the changed fields only; `valid_to: null` = open-ended. */
+export type PriceBookUpdate = Partial<PriceBookInput>;
+
 export const priceBooksKey = ['price-books'] as const;
 export const priceBookListKey = [...priceBooksKey, 'list'] as const;
 
@@ -62,10 +65,12 @@ export interface PriceList {
   total: number;
 }
 
+const priceBookKey = (id: number | null) => [...priceBooksKey, 'detail', id] as const;
+
 /** One book, for its detail page. `id: null` (not an id) sends nothing. */
 export function usePriceBook(id: number | null) {
   return useQuery({
-    queryKey: [...priceBooksKey, 'detail', id],
+    queryKey: priceBookKey(id),
     queryFn: ({ signal }) => getJson<PriceBook>(`/api/price-books/${id}`, signal),
     enabled: id !== null,
     refetchOnMount: 'always',
@@ -171,5 +176,36 @@ export function useSetPriceActive(bookId: number, priceId: number) {
     mutationFn: (active: boolean) =>
       sendJson<Price>('POST', `/api/price-books/${bookId}/prices/${priceId}/${active ? 'reactivate' : 'deactivate'}`),
     ...usePriceWrite(bookId, priceId),
+  });
+}
+
+/** The list's order (by lower-cased name, then id), so a renamed book moves at once; a re-read has the last word. */
+function byName(a: PriceBook, b: PriceBook): number {
+  const [x, y] = [a.name.toLowerCase(), b.name.toLowerCase()];
+  return x < y ? -1 : x > y ? 1 : a.id - b.id;
+}
+
+/** Renames a book or changes its validity dates (slice 021). Its prices are not affected. */
+export function useUpdatePriceBook(bookId: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: PriceBookUpdate) => sendJson<PriceBook>('PATCH', `/api/price-books/${bookId}`, body),
+    networkMode: 'always',
+    // Awaited before the form's own callback, as for a price write.
+    onSuccess: async (book) => {
+      // A read still in flight may predate the write and would put the old values back.
+      await Promise.all([priceBookKey(bookId), priceBookListKey].map((queryKey) => queryClient.cancelQueries({ queryKey })));
+      queryClient.setQueryData(priceBookKey(bookId), book);
+      // The page and the list are right even if the re-read below fails.
+      queryClient.setQueryData<PriceBookList>(
+        priceBookListKey,
+        (list) => list && { ...list, items: list.items.map((b) => (b.id === book.id ? book : b)).sort(byName) },
+      );
+    },
+    onSettled: (_book, error) => {
+      // After a 404 the form stays up with its message; reading again would swap the page for "not found".
+      if (error instanceof ApiError && error.status === 404) return;
+      void queryClient.cancelQueries({ queryKey: priceBooksKey }).then(() => queryClient.invalidateQueries({ queryKey: priceBooksKey }));
+    },
   });
 }

@@ -106,7 +106,7 @@ export const f = stylex.create({
   },
   bannerError: { backgroundColor: color.errorBanner, color: color.onErrorBanner },
   bannerSaved: { backgroundColor: color.accentSoft, color: color.onAccentSoft },
-  bannerLine: { margin: 0 },
+  bannerLine: { margin: 0, overflowWrap: 'anywhere' },
   // Always-mounted live region: while empty it leaves the layout (no flex gap) but stays in the accessibility tree.
   live: {
     position: { default: null, ':empty': 'absolute' },

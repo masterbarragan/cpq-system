@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session
 from app.catalog import service
 from app.catalog.models import PriceBook
 from app.catalog.rules import (
+    DATE_ORDER_FROM_MESSAGE,
+    DATE_ORDER_MESSAGE,
     INACTIVE_CATEGORY_MESSAGE,
     UNKNOWN_CATEGORY_MESSAGE,
     category_not_found_message,
@@ -37,6 +39,7 @@ from app.catalog.schemas import (
     PriceBookCreate,
     PriceBookList,
     PriceBookOut,
+    PriceBookUpdateBody,
     PriceCreateBody,
     PriceList,
     PriceOut,
@@ -857,6 +860,106 @@ def get_price(
         raise _price_book_not_found(price_book_id) from None
     except service.PriceNotFoundError:
         raise _price_not_found(price_id, price_book_id) from None
+
+
+_EXAMPLE_EDITED_PRICE_BOOK = {
+    "id": 6,
+    "name": "Distributor 2026",
+    "valid_from": "2026-01-01",
+    "valid_to": "2029-12-31",
+    "validity": "current",
+    "is_active": True,
+    "created_at": "2026-12-17T09:00:00Z",
+    "updated_at": "2026-12-17T11:00:00Z",
+    "deactivated_at": None,
+    "price_count": 0,
+}
+
+
+@price_books_router.patch(
+    "/{id}",
+    response_model=PriceBookOut,
+    responses={
+        200: {"content": {"application/json": {"example": _EXAMPLE_EDITED_PRICE_BOOK}}},
+        404: _PRICE_BOOK_NOT_FOUND,
+        409: {
+            "model": ErrorResponse,
+            "description": "Another price book (active or inactive) has this name, ignoring "
+            "case. The message quotes the stored name.",
+            "content": {
+                "application/json": {
+                    "example": {
+                        "detail": [
+                            {
+                                "loc": ["body", "name"],
+                                "msg": "Price book Standard already exists",
+                                "type": "duplicate",
+                            }
+                        ]
+                    }
+                }
+            },
+        },
+        422: {
+            "model": ErrorResponse,
+            "description": "Validation errors, one item per field (all returned together): "
+            '"Name is required", "Name contains invalid characters", "At most 60 characters", '
+            '"Valid from is required", "Enter a date as YYYY-MM-DD", "Valid to must be on or '
+            'after valid from" or "Valid from must be on or before valid to" (checked on the '
+            "resulting dates), an unknown field, or an empty body "
+            '("At least one field is required").',
+            "content": {
+                "application/json": {
+                    "example": {
+                        "detail": [
+                            {
+                                "loc": ["body", "valid_to"],
+                                "msg": "Valid to must be on or after valid from",
+                                "type": "value_error",
+                            }
+                        ]
+                    }
+                }
+            },
+        },
+    },
+)
+def update_price_book(
+    price_book_id: Annotated[int, Path(alias="id")],
+    payload: PriceBookUpdateBody,
+    session: SessionDep,
+) -> PriceBookOut:
+    """Change the name and validity dates of a price book, active or not; its prices are not
+    touched. The body is checked first, then the book, then the name. A request that changes
+    nothing writes nothing. Last save wins."""
+    try:
+        data = service.validate_price_book_update(session, price_book_id, payload)
+    except ValidationError as exc:
+        raise RequestValidationError(
+            [{**error, "loc": ("body", *error["loc"])} for error in exc.errors()]
+        ) from None
+    try:
+        book, price_count = service.update_price_book(session, price_book_id, data)
+    except service.PriceBookNotFoundError:
+        raise _price_book_not_found(price_book_id) from None
+    except service.DuplicatePriceBookNameError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=[
+                {
+                    "loc": ["body", "name"],
+                    "msg": duplicate_price_book_message(exc.name),
+                    "type": "duplicate",
+                }
+            ],
+        ) from None
+    except service.PriceBookDateOrderError as exc:
+        message = DATE_ORDER_MESSAGE if exc.field == "valid_to" else DATE_ORDER_FROM_MESSAGE
+        raise HTTPException(
+            status_code=422,
+            detail=[{"loc": ["body", exc.field], "msg": message, "type": "value_error"}],
+        ) from None
+    return _price_book_out(book, price_count, service.utc_today())
 
 
 _EXAMPLE_CHANGED_PRICE = {

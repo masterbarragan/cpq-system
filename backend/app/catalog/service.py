@@ -18,6 +18,7 @@ from app.catalog.schemas import (
     CategoryCreate,
     CategoryUpdate,
     PriceBookCreate,
+    PriceBookUpdate,
     PriceCreate,
     PriceUpdate,
     ProductCreate,
@@ -112,6 +113,7 @@ def list_products(
 PG_SKU_CONSTRAINT = "products_sku_key"
 CATEGORY_NAME_INDEX = "ux_categories_name_ci"
 PRICE_BOOK_NAME_INDEX = "ux_price_books_name_ci"
+PRICE_BOOK_DATES_CHECK = "ck_price_books_validity"
 PRICE_UNIQUE_INDEX = "ux_price_book_entries_book_product_currency"
 MAX_INT4 = 2**31 - 1
 
@@ -684,21 +686,27 @@ class DuplicatePriceBookNameError(Exception):
         self.name = name
 
 
-def _find_price_book_by_name(session: Session, name: str) -> PriceBook | None:
+def _find_price_book_by_name(
+    session: Session, name: str, exclude_id: int | None = None
+) -> PriceBook | None:
     """Price book whose name equals `name` ignoring case, active or not. Compared in Python for
     the same reason as `_find_category_by_name`."""
     key = name.lower()
     for book in session.scalars(select(PriceBook).order_by(PriceBook.id)):
-        if book.name.lower() == key:
+        if book.id != exclude_id and book.name.lower() == key:
             return book
     return None
 
 
-def _stored_price_book_name_after_conflict(session: Session, name: str) -> str:
+def _stored_price_book_name_after_conflict(
+    session: Session, name: str, exclude_id: int | None = None
+) -> str:
     """Name of the row that won a race (looked up after rollback); falls back to `name`."""
-    found = _find_price_book_by_name(session, name)
+    found = _find_price_book_by_name(session, name, exclude_id)
     if found is None:
         stmt = select(PriceBook).where(func.lower(PriceBook.name) == func.lower(name))
+        if exclude_id is not None:
+            stmt = stmt.where(PriceBook.id != exclude_id)
         found = session.scalars(stmt.order_by(PriceBook.id)).first()
     return found.name if found is not None else name
 
@@ -729,3 +737,70 @@ def create_price_book(session: Session, data: PriceBookCreate) -> PriceBook:
             ) from exc
         raise
     return book
+
+
+class PriceBookDateOrderError(Exception):
+    """A concurrent change of the other date made the resulting dates end before they start;
+    `field` is the one to report it on."""
+
+    def __init__(self, field: str) -> None:
+        super().__init__(field)
+        self.field = field
+
+
+def validate_price_book_update(
+    session: Session, price_book_id: int, body: object
+) -> PriceBookUpdate:
+    """Every rule of the body at once, including the date order of the resulting dates. An
+    unknown book is not an error here. Raises pydantic's ValidationError."""
+    book = session.get(PriceBook, price_book_id) if _in_int4(price_book_id) else None
+    context = {
+        "sent": set(body) if isinstance(body, dict) else set(),
+        "stored": None if book is None else (book.valid_from, book.valid_to),
+    }
+    return PriceBookUpdate.model_validate(body, context=context, from_attributes=True)
+
+
+def _is_price_book_dates_violation(exc: IntegrityError) -> bool:
+    """True only for the CHECK on the date order."""
+    orig = exc.orig
+    constraint = getattr(getattr(orig, "diag", None), "constraint_name", None)  # psycopg
+    if constraint is not None:
+        return constraint == PRICE_BOOK_DATES_CHECK
+    return str(orig).strip() == f"CHECK constraint failed: {PRICE_BOOK_DATES_CHECK}"
+
+
+def update_price_book(session: Session, price_book_id: int, data: PriceBookUpdate) -> PriceBookRow:
+    """Partial update of name and dates, for active and inactive books. Writes only the columns
+    that change (and updated_at); nothing when none does. Last save wins, except that the unique
+    index on lower(name) and the date-order CHECK decide races."""
+    book, price_count = get_price_book(session, price_book_id)
+    # no field but valid_to can be sent as null, and prices belong to the book, not its dates
+    changes = {
+        field: value
+        for field in data.model_fields_set
+        if (value := getattr(data, field)) != getattr(book, field)
+    }
+    if not changes:
+        return book, price_count
+    if "name" in changes:
+        existing = _find_price_book_by_name(session, data.name, exclude_id=price_book_id)
+        if existing is not None:
+            raise DuplicatePriceBookNameError(existing.name)
+    changes["updated_at"] = utcnow()
+    for field, value in changes.items():
+        setattr(book, field, value)
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        if _is_index_violation(exc, PRICE_BOOK_NAME_INDEX):
+            raise DuplicatePriceBookNameError(
+                _stored_price_book_name_after_conflict(session, data.name, price_book_id)
+            ) from exc
+        if _is_price_book_dates_violation(exc):
+            field = "valid_to" if "valid_to" in data.model_fields_set else "valid_from"
+            raise PriceBookDateOrderError(field) from exc
+        raise
+    session.refresh(book)  # a column this request did not write may have changed meanwhile
+    return book, price_count

@@ -96,6 +96,8 @@ PRICE_BOOK_NAME_TOO_LONG_MESSAGE = "At most 60 characters"
 VALID_FROM_REQUIRED_MESSAGE = "Valid from is required"
 DATE_FORMAT_MESSAGE = "Enter a date as YYYY-MM-DD"
 DATE_ORDER_MESSAGE = "Valid to must be on or after valid from"
+# The same rule, worded for the edit of `valid_from` alone (slice 021).
+DATE_ORDER_FROM_MESSAGE = "Valid from must be on or before valid to"
 
 # Explicit [0-9] (\d matches non-ASCII digits) and fullmatch ($ allows a trailing newline).
 _ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")

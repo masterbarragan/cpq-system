@@ -3,7 +3,8 @@ id: 021
 type: story
 epic: Price books
 title: Edit a price book's name and validity dates
-status: spec-approved
+status: committed
+approved_on: 2026-12-26
 jira: PLAY-99
 jira_epic: PLAY-91
 depends_on: [001, 002, 015, 016, 017]
@@ -140,6 +141,9 @@ Run `uv run python -m app.seed --reset` first.
 | U9 | AC10 | Open `http://localhost:5173/price-books/99/edit` | "Price book not found" with "Back to price books" |
 | U10 | AC12 | Open `/price-books/6/edit`, show errors (U4), run **axe DevTools** dark and light (automated: `vitest-axe`); then press Escape | 0 violations; Escape closes the panel, URL `/price-books/6`, focus on "Edit details" |
 | U11 | AC6 | Open `/price-books/4/edit` (Partner (retired), Inactive), Name `Partner (retired 2026)`, Save | Banner "Price book Partner (retired 2026) updated"; badge still "Inactive" |
+| U12 | AC9 | On `/price-books/6/edit` with Valid from `2026-01-01`: Valid to `2025-12-31`, Tab; then change Valid from to `2025-01-01` | The error under Valid to disappears by itself and "Save" works (Cancel instead, to keep the data) |
+| U13 | AC8 | DevTools › Network › "3G": on `/price-books/1/edit` change Name to `Standard 2026`, Save, and while it saves press "+ Add price", "Edit details", a price row and Escape | Nothing switches or closes until it ends; exactly one `PATCH`; then the "updated" banner. Turn throttling off |
+| U14 | AC7, AC8 | On `/price-books/3/edit` save a name of 60 letters without spaces (`ABCDEFGHIJ` six times); look at the header, banner and list in compact and comfortable density | The name wraps in full in the header and the banner; no text or button overlaps or is cut off; `/price-books` stays readable |
 
 ## Definition of Done
 - [ ] Migration + API + UI implemented, matching the contract

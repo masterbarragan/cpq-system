@@ -4,16 +4,13 @@ import { Form } from 'react-aria-components';
 import { useCreatePriceBook } from '../../api/priceBooks';
 import { SubmitError } from '../../api/request';
 import { Button } from '../../components/Button';
-import { DateTextField } from '../../components/form/DateTextField';
 import { FormPanel } from '../../components/form/FormPanel';
-import { NameField } from '../../components/form/NameField';
 import { f } from '../../components/form/formStyles';
 import { countErrors } from '../../components/form/serverIssues';
 import { useDeferredBlur } from '../../components/form/useDeferredBlur';
 import { useFailureFocus } from '../../components/form/useFailureFocus';
 import {
-  DATE_ORDER_MESSAGE,
-  PRICE_BOOK_NAME_MAX,
+  clearedErrors,
   firstInvalidField,
   hasUnsavedInput,
   mapPriceBookIssues,
@@ -25,6 +22,7 @@ import {
   type PriceBookFieldErrors,
   type PriceBookValues,
 } from './priceBookRules';
+import { PriceBookFields } from './PriceBookFields';
 
 const EMPTY: PriceBookValues = { name: '', validFrom: '', validTo: '' };
 
@@ -110,13 +108,7 @@ export function PriceBookForm({ onClose, focusSignal = 0, draftRef }: Props) {
   function edit(field: PriceBookField, value: string) {
     setSaved(null);
     setValues((prev) => ({ ...prev, [field]: value }));
-    setErrors((prev) => {
-      const next = { ...prev };
-      delete next[field];
-      // A server's date-order error sits on Valid to but is just as much about Valid from.
-      if (field === 'validFrom' && next.validTo === DATE_ORDER_MESSAGE) delete next.validTo;
-      return next;
-    });
+    setErrors((prev) => clearedErrors(prev, field));
   }
 
   function submit() {
@@ -187,36 +179,15 @@ export function PriceBookForm({ onClose, focusSignal = 0, draftRef }: Props) {
         }}
         {...stylex.props(f.form)}
       >
-        <NameField
-          value={values.name}
+        <PriceBookFields
+          values={values}
+          errors={shown}
           isReadOnly={pending}
-          onChange={(v) => edit('name', v)}
-          onBlur={() => blurs.handleBlur('name')}
-          error={shown.name}
-          hint={`Up to ${PRICE_BOOK_NAME_MAX} characters`}
-          inputRef={nameRef}
-        />
-        <DateTextField
-          name="valid-from"
-          label="Valid from"
-          value={values.validFrom}
-          isRequired
-          isReadOnly={pending}
-          onChange={(v) => edit('validFrom', v)}
-          onBlur={() => blurs.handleBlur('validFrom')}
-          error={shown.validFrom}
-          inputRef={validFromRef}
-        />
-        <DateTextField
-          name="valid-to"
-          label="Valid to"
-          value={values.validTo}
-          isReadOnly={pending}
-          onChange={(v) => edit('validTo', v)}
-          onBlur={() => blurs.handleBlur('validTo')}
-          error={shown.validTo}
-          hint="Leave empty for no end date"
-          inputRef={validToRef}
+          onChange={edit}
+          onBlur={blurs.handleBlur}
+          nameRef={nameRef}
+          validFromRef={validFromRef}
+          validToRef={validToRef}
         />
         <div data-testid="form-actions" {...stylex.props(f.actions)}>
           <Button variant="secondary" size="field" data-testid="form-cancel" isDisabled={pending} onPress={onClose}>

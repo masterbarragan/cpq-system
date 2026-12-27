@@ -20,6 +20,7 @@ from app.catalog.rules import (
     CATEGORY_NAME_MAX_LENGTH,
     CATEGORY_NAME_TOO_LONG_MESSAGE,
     DATE_FORMAT_MESSAGE,
+    DATE_ORDER_FROM_MESSAGE,
     DATE_ORDER_MESSAGE,
     INACTIVE_PRODUCT_MESSAGE,
     NAME_INVALID_MESSAGE,
@@ -273,7 +274,41 @@ class CategoryUpdate(BaseModel):
         return _clean_category_name(value)
 
 
-class PriceBookCreate(BaseModel):
+def _check_order(valid_from: date | None, valid_to: date | None) -> None:
+    """The date-order rule, reported on `valid_to`. A missing date can not break it."""
+    if valid_from is not None and valid_to is not None and valid_to < valid_from:
+        raise PydanticCustomError("value_error", DATE_ORDER_MESSAGE)
+
+
+class _PriceBookFields(BaseModel):
+    """Field rules shared by price book create (slice 016) and edit (slice 021)."""
+
+    @field_validator("name", mode="before", check_fields=False)
+    @classmethod
+    def _require_name(cls, value: object) -> object:
+        if value is None:
+            raise PydanticCustomError("value_error", NAME_REQUIRED_MESSAGE)
+        return value
+
+    @field_validator("name", check_fields=False)
+    @classmethod
+    def _check_name(cls, value: str) -> str:
+        return _clean_name(value, PRICE_BOOK_NAME_MAX_LENGTH, PRICE_BOOK_NAME_TOO_LONG_MESSAGE)
+
+    @field_validator("valid_from", mode="before", check_fields=False)
+    @classmethod
+    def _check_valid_from(cls, value: object) -> date:
+        if value is None:
+            raise PydanticCustomError("value_error", VALID_FROM_REQUIRED_MESSAGE)
+        return _parse_date(value)
+
+    @field_validator("valid_to", mode="before", check_fields=False)
+    @classmethod
+    def _check_valid_to(cls, value: object) -> date | None:
+        return None if value is None else _parse_date(value)
+
+
+class PriceBookCreate(_PriceBookFields):
     """Body of POST /api/price-books. New price books are always active; extra fields are
     rejected."""
 
@@ -302,39 +337,73 @@ class PriceBookCreate(BaseModel):
             return {"name": None, "valid_from": None, **data}
         return data
 
-    @field_validator("name", mode="before")
-    @classmethod
-    def _require_name(cls, value: object) -> object:
-        if value is None:
-            raise PydanticCustomError("value_error", NAME_REQUIRED_MESSAGE)
-        return value
-
-    @field_validator("name")
-    @classmethod
-    def _check_name(cls, value: str) -> str:
-        return _clean_name(value, PRICE_BOOK_NAME_MAX_LENGTH, PRICE_BOOK_NAME_TOO_LONG_MESSAGE)
-
-    @field_validator("valid_from", mode="before")
-    @classmethod
-    def _check_valid_from(cls, value: object) -> date:
-        if value is None:
-            raise PydanticCustomError("value_error", VALID_FROM_REQUIRED_MESSAGE)
-        return _parse_date(value)
-
-    @field_validator("valid_to", mode="before")
-    @classmethod
-    def _check_valid_to(cls, value: object) -> date | None:
-        return None if value is None else _parse_date(value)
-
     @field_validator("valid_to")
     @classmethod
     def _check_date_order(cls, value: date | None, info: ValidationInfo) -> date | None:
         # A field validator, not a model one: it is reported together with a bad name.
         # `info.data` has valid_from only when that field is itself valid.
-        valid_from = info.data.get("valid_from")
-        if value is not None and valid_from is not None and value < valid_from:
-            raise PydanticCustomError("value_error", DATE_ORDER_MESSAGE)
+        _check_order(info.data.get("valid_from"), value)
         return value
+
+
+class PriceBookUpdate(_PriceBookFields):
+    """Body of PATCH /api/price-books/{id}. All fields optional, at least one; unknown fields
+    (is_active, id...) are rejected. Only `valid_to` may be null (open-ended).
+
+    Validate with a context, so that the date order of the resulting dates is reported together
+    with the other errors: `sent` (the keys of the body) and `stored` (the book's current
+    `(valid_from, valid_to)`, or None when there is no such book)."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "examples": [
+                {"name": "Distributor 2026", "valid_to": "2029-12-31"},
+                {"valid_from": "2027-01-01"},
+            ]
+        },
+    )
+
+    # Default None means "not sent"; validators do not run on defaults.
+    name: StrictStr = Field(default=None, description="Trimmed; 1-60 characters; unique.")  # type: ignore[assignment]
+    valid_from: date = Field(default=None, description="First day, inclusive: YYYY-MM-DD.")  # type: ignore[assignment]
+    valid_to: date | None = Field(
+        default=None,
+        description="Last day, inclusive: YYYY-MM-DD, on or after valid_from. "
+        "Null: open-ended. Not sent: unchanged.",
+    )
+
+    @field_validator("valid_from")
+    @classmethod
+    def _check_against_stored_end(cls, value: date, info: ValidationInfo) -> date:
+        # when valid_to is sent too, `_check_date_order` judges the pair
+        stored = info.context["stored"]
+        if "valid_to" not in info.context["sent"] and stored is not None:
+            valid_to = stored[1]
+            if valid_to is not None and value > valid_to:
+                raise PydanticCustomError("value_error", DATE_ORDER_FROM_MESSAGE)
+        return value
+
+    @field_validator("valid_to")
+    @classmethod
+    def _check_date_order(cls, value: date | None, info: ValidationInfo) -> date | None:
+        stored = info.context["stored"]
+        if "valid_from" in info.context["sent"]:
+            _check_order(info.data.get("valid_from"), value)
+        elif stored is not None:
+            _check_order(stored[0], value)
+        return value
+
+    @model_validator(mode="after")
+    def _at_least_one(self) -> "PriceBookUpdate":
+        if not self.model_fields_set:
+            raise PydanticCustomError("value_error", "At least one field is required")
+        return self
+
+
+# Documented as `PriceBookUpdate`, handed over unvalidated like `PriceCreateBody`
+# (see `service.validate_price_book_update`).
+PriceBookUpdateBody = Annotated[PriceBookUpdate, WrapValidator(lambda value, _handler: value)]
 
 
 class ProductCreate(BaseModel):
