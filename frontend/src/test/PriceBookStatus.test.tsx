@@ -156,6 +156,8 @@ describe('AC8 cancel does nothing', () => {
     await user.click(button('Deactivate'));
     await user.click(screen.getByTestId('confirm-overlay')); // the scrim does nothing
     expect(dialog()).toBeInTheDocument();
+    // The click blurs the button; RAC gives the focus back one animation frame later, and Escape needs it inside.
+    await waitFor(() => expect(screen.getByTestId('confirm-cancel')).toHaveFocus());
     if (how === 'Cancel') await user.click(screen.getByTestId('confirm-cancel'));
     else await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
