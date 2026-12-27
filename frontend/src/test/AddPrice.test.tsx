@@ -188,6 +188,8 @@ describe('the form opens (AC9)', () => {
     await screen.findByRole('listbox');
     await user.keyboard('{ArrowDown}{ArrowDown}{Enter}');
     await waitFor(() => expect(screen.getByTestId('field-product-value')).toHaveTextContent('NET-SW48-POE'));
+    // the value shows before the closing list has given focus back; a Tab in between would be lost
+    await waitFor(() => expect(trigger('product')).toHaveFocus());
     await user.tab();
     await waitFor(() => expect(trigger('currency')).toHaveFocus());
     await user.keyboard(' ');
